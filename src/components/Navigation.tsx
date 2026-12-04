@@ -494,14 +494,6 @@ export const Navigation: React.FC<NavigationProps> = ({ children }) => {
                 <span>Adjustments ({stockAdjustments.length})</span>
               </button>
             )}
-
-            {/* User status avatar */}
-            <div
-              className="w-8 h-8 bg-slate-200 text-slate-700 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 border border-slate-300 shadow-xs"
-              title={`Salesman: ${settings.defaultSalesman}`}
-            >
-              {(settings.defaultSalesman || "A").charAt(0).toUpperCase()}
-            </div>
           </div>
         </header>
 

@@ -413,7 +413,15 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
                 <p className="text-[10px]">{quotation.salesman || settings.defaultSalesman || "Sales Officer"}</p>
               </div>
               <div>
-                <div className="h-12 border-b border-dashed border-slate-400 mb-1" />
+                <div className="h-12 border-b border-dashed border-slate-400 mb-1 flex items-end justify-center pb-1">
+                  {settings.signatureUrl && (
+                    <img
+                      src={settings.signatureUrl}
+                      alt="Authorized Signature"
+                      className="max-h-11 max-w-[140px] object-contain"
+                    />
+                  )}
+                </div>
                 <span className="font-semibold text-slate-700">Authorized Stamp & Signature</span>
                 <p className="text-[10px]">{settings.pharmacyName}</p>
               </div>

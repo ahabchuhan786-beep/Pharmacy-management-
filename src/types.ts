@@ -100,6 +100,7 @@ export interface PharmacySettings {
   licenseNo: string;
   ntn: string;
   logoUrl?: string;
+  signatureUrl?: string;
   defaultSalesman: string;
   preparedBy: string;
   printedBy: string;

@@ -26,6 +26,24 @@ const MainContent: React.FC = () => {
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [saveOrderError, setSaveOrderError] = useState<string | null>(null);
   const [activeInvoicePreview, setActiveInvoicePreview] = useState<Order | null>(null);
+  const [savedInvoiceNotice, setSavedInvoiceNotice] = useState<string | null>(null);
+
+  const handleSaveInvoiceOnly = () => {
+    setSaveOrderError(null);
+    const orderToSave: Order = {
+      ...draftOrder,
+      status: "Completed",
+    };
+    const result = saveOrder(orderToSave);
+    if (!result.success || !result.order) {
+      setSaveOrderError(result.error || "Cannot save invoice due to stock validation failure.");
+      return;
+    }
+    setShowReviewModal(false);
+    setSaveOrderError(null);
+    setSavedInvoiceNotice(`Invoice ${result.order.orderNumber} saved successfully.`);
+    setTimeout(() => setSavedInvoiceNotice(null), 4000);
+  };
 
   const handleConfirmGeneratePdf = () => {
     setSaveOrderError(null);
@@ -76,6 +94,20 @@ const MainContent: React.FC = () => {
       {/* Offline Connectivity Notification */}
       <OfflineIndicator />
 
+      {/* Saved Invoice Confirmation Banner */}
+      {savedInvoiceNotice && (
+        <div className="fixed bottom-20 md:bottom-6 right-4 left-4 md:left-auto z-50 md:max-w-sm bg-emerald-600 text-white px-4 py-3 rounded-xl shadow-lg flex items-center justify-between gap-3 text-xs sm:text-sm font-semibold">
+          <span>{savedInvoiceNotice}</span>
+          <button
+            type="button"
+            onClick={() => setSavedInvoiceNotice(null)}
+            className="text-emerald-100 hover:text-white cursor-pointer font-bold"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Pre-PDF Validation & Order Review Modal */}
       <OrderReviewModal
         isOpen={showReviewModal}
@@ -83,6 +115,7 @@ const MainContent: React.FC = () => {
           setSaveOrderError(null);
           setShowReviewModal(false);
         }}
+        onSaveInvoice={handleSaveInvoiceOnly}
         onConfirmGeneratePdf={handleConfirmGeneratePdf}
         saveError={saveOrderError}
       />

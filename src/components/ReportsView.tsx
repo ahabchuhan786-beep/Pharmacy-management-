@@ -36,6 +36,8 @@ import {
   ResponsiveContainer,
   BarChart,
   Bar,
+  LineChart,
+  Line,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -97,6 +99,7 @@ export const ReportsView: React.FC = () => {
   const [selectedStockCategory, setSelectedStockCategory] = useState<string>("all");
 
   const [activeChartType, setActiveChartType] = useState<"profit" | "financial" | "units">("profit");
+  const [highSellingMetric, setHighSellingMetric] = useState<"units" | "revenue">("units");
 
   // Resolve effective [startDate, endDate] range for the active timeframe
   const effectiveDateRange = useMemo((): { start: string; end: string; label: string } => {
@@ -308,6 +311,25 @@ export const ReportsView: React.FC = () => {
     list.sort((a, b) => b.profit - a.profit);
     return list;
   }, [filteredOrders, productCostMap]);
+
+  const highSellingProductsData = useMemo(() => {
+    const sorted = [...productSalesProfitReport].sort((a, b) =>
+      highSellingMetric === "units"
+        ? b.unitsSold - a.unitsSold || b.totalRevenue - a.totalRevenue
+        : b.totalRevenue - a.totalRevenue || b.unitsSold - a.unitsSold
+    );
+    return sorted.slice(0, 8).map((item) => {
+      const cleanName = (item.productName || "Item").trim();
+      const shortName = cleanName.length > 14 ? `${cleanName.slice(0, 12)}..` : cleanName;
+      return {
+        shortName,
+        fullName: cleanName,
+        unitsSold: item.unitsSold,
+        totalRevenue: item.totalRevenue,
+        profit: item.profit,
+      };
+    });
+  }, [productSalesProfitReport, highSellingMetric]);
 
   // Actual current-invoice Sale Revenue excludes any carried-forward previousPendingAmount
   // so old customer pending dues added onto a new invoice are NEVER counted as new sales or profit.
@@ -1302,6 +1324,189 @@ export const ReportsView: React.FC = () => {
             ))}
           </div>
         </div>
+      </div>
+
+      {/* High Selling Products: Line Graph & Bar Graph */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div>
+            <h3 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-blue-600" />
+              <span>High Selling Products</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Top {highSellingProductsData.length} best-selling products in line and bar charts ({effectiveDateRange.label})
+            </p>
+          </div>
+
+          <div className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-semibold self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setHighSellingMetric("units")}
+              className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
+                highSellingMetric === "units"
+                  ? "bg-white text-blue-700 shadow-2xs font-bold"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Units Sold
+            </button>
+            <button
+              type="button"
+              onClick={() => setHighSellingMetric("revenue")}
+              className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
+                highSellingMetric === "revenue"
+                  ? "bg-white text-blue-700 shadow-2xs font-bold"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Sale Revenue
+            </button>
+          </div>
+        </div>
+
+        {highSellingProductsData.length === 0 ? (
+          <div className="py-12 text-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-xl bg-slate-50">
+            No product sales found for the selected timeframe.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Line Graph */}
+            <div className="rounded-xl border border-slate-200 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-bold text-slate-800">Line Graph — Top Selling Items</h4>
+                <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                  {highSellingMetric === "units" ? "By Quantity" : "By Revenue (PKR)"}
+                </span>
+              </div>
+              <div className="h-72 w-full pt-1">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={highSellingProductsData}
+                    margin={{ top: 10, right: 16, left: -6, bottom: 20 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                    <XAxis
+                      dataKey="shortName"
+                      stroke="#64748b"
+                      fontSize={10}
+                      tickLine={false}
+                      interval={0}
+                      angle={-18}
+                      textAnchor="end"
+                      height={48}
+                    />
+                    <YAxis
+                      stroke="#64748b"
+                      fontSize={11}
+                      tickLine={false}
+                      tickFormatter={(val: number) =>
+                        highSellingMetric === "units"
+                          ? val.toLocaleString()
+                          : val >= 1000
+                          ? `Rs.${(val / 1000).toFixed(0)}k`
+                          : `Rs.${val}`
+                      }
+                    />
+                    <Tooltip
+                      labelFormatter={(_label, payload) =>
+                        payload && payload[0]?.payload?.fullName ? payload[0].payload.fullName : ""
+                      }
+                      formatter={(val: number) => [
+                        highSellingMetric === "units"
+                          ? `${val.toLocaleString()} Units`
+                          : `Rs. ${val.toLocaleString()}`,
+                        highSellingMetric === "units" ? "Units Sold" : "Sale Revenue",
+                      ]}
+                      contentStyle={{
+                        backgroundColor: "#1e293b",
+                        color: "#fff",
+                        borderRadius: "8px",
+                        fontSize: "12px",
+                        border: "none",
+                      }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey={highSellingMetric === "units" ? "unitsSold" : "totalRevenue"}
+                      name={highSellingMetric === "units" ? "Units Sold" : "Sale Revenue (PKR)"}
+                      stroke="#2563eb"
+                      strokeWidth={2.5}
+                      dot={{ r: 4, fill: "#2563eb", strokeWidth: 2, stroke: "#ffffff" }}
+                      activeDot={{ r: 6 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            {/* Bar Graph */}
+            <div className="rounded-xl border border-slate-200 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-bold text-slate-800">Bar Graph — Top Selling Items</h4>
+                <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                  {highSellingMetric === "units" ? "By Quantity" : "By Revenue (PKR)"}
+                </span>
+              </div>
+              <div className="h-72 w-full pt-1">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={highSellingProductsData}
+                    margin={{ top: 10, right: 16, left: -6, bottom: 20 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                    <XAxis
+                      dataKey="shortName"
+                      stroke="#64748b"
+                      fontSize={10}
+                      tickLine={false}
+                      interval={0}
+                      angle={-18}
+                      textAnchor="end"
+                      height={48}
+                    />
+                    <YAxis
+                      stroke="#64748b"
+                      fontSize={11}
+                      tickLine={false}
+                      tickFormatter={(val: number) =>
+                        highSellingMetric === "units"
+                          ? val.toLocaleString()
+                          : val >= 1000
+                          ? `Rs.${(val / 1000).toFixed(0)}k`
+                          : `Rs.${val}`
+                      }
+                    />
+                    <Tooltip
+                      labelFormatter={(_label, payload) =>
+                        payload && payload[0]?.payload?.fullName ? payload[0].payload.fullName : ""
+                      }
+                      formatter={(val: number) => [
+                        highSellingMetric === "units"
+                          ? `${val.toLocaleString()} Units`
+                          : `Rs. ${val.toLocaleString()}`,
+                        highSellingMetric === "units" ? "Units Sold" : "Sale Revenue",
+                      ]}
+                      contentStyle={{
+                        backgroundColor: "#1e293b",
+                        color: "#fff",
+                        borderRadius: "8px",
+                        fontSize: "12px",
+                        border: "none",
+                      }}
+                    />
+                    <Bar
+                      dataKey={highSellingMetric === "units" ? "unitsSold" : "totalRevenue"}
+                      name={highSellingMetric === "units" ? "Units Sold" : "Sale Revenue (PKR)"}
+                      fill={highSellingMetric === "units" ? "#10b981" : "#3b82f6"}
+                      radius={[4, 4, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Product-wise Sale & Purchase Profit Ledger VS Stock Balance Ledger */}

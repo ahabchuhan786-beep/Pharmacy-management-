@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Image as ImageIcon,
+  PenTool,
   Trash2,
   RotateCcw,
   Copy,
@@ -41,8 +42,10 @@ export const SettingsView: React.FC = () => {
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [backupStatus, setBackupStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [logoError, setLogoError] = useState<string | null>(null);
+  const [signatureError, setSignatureError] = useState<string | null>(null);
   const jsonFileInputRef = useRef<HTMLInputElement>(null);
   const logoFileInputRef = useRef<HTMLInputElement>(null);
+  const signatureFileInputRef = useRef<HTMLInputElement>(null);
 
   // Confirm delete modal state
   const [confirmDeleteModal, setConfirmDeleteModal] = useState<{
@@ -85,6 +88,69 @@ export const SettingsView: React.FC = () => {
   const handleRemoveLogo = () => {
     setForm((prev) => ({ ...prev, logoUrl: undefined }));
     if (logoFileInputRef.current) logoFileInputRef.current.value = "";
+  };
+
+  const handleSignatureFileChange = (file: File) => {
+    setSignatureError(null);
+    if (!file.type.startsWith("image/")) {
+      setSignatureError("Please upload a valid image file (PNG, JPG, SVG, WebP).");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setSignatureError("Signature image size should be under 2MB.");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const rawDataUrl = e.target?.result as string;
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxW = 600;
+          const maxH = 240;
+          const ratio = Math.min(1, maxW / (img.width || maxW), maxH / (img.height || maxH));
+          const targetW = Math.max(1, Math.round((img.width || 300) * ratio));
+          const targetH = Math.max(1, Math.round((img.height || 120) * ratio));
+          const canvas = document.createElement("canvas");
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, targetW, targetH);
+            const pngDataUrl = canvas.toDataURL("image/png");
+            setForm((prev) => ({ ...prev, signatureUrl: pngDataUrl }));
+            updateSettings({ ...settings, signatureUrl: pngDataUrl });
+            return;
+          }
+        } catch {
+          // Fallback to raw data URL if canvas export fails
+        }
+        setForm((prev) => ({ ...prev, signatureUrl: rawDataUrl }));
+        updateSettings({ ...settings, signatureUrl: rawDataUrl });
+      };
+      img.onerror = () => {
+        setSignatureError("Could not process signature image file.");
+      };
+      img.src = rawDataUrl;
+    };
+    reader.onerror = () => {
+      setSignatureError("Failed to read signature image file.");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSignatureDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files?.[0];
+    if (file) handleSignatureFileChange(file);
+  };
+
+  const handleRemoveSignature = () => {
+    setSignatureError(null);
+    setForm((prev) => ({ ...prev, signatureUrl: undefined }));
+    updateSettings({ ...settings, signatureUrl: undefined });
+    if (signatureFileInputRef.current) signatureFileInputRef.current.value = "";
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -450,6 +516,83 @@ export const SettingsView: React.FC = () => {
                 onChange={(e) => setForm({ ...form, printedBy: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-blue-500 text-xs sm:text-sm"
               />
+            </div>
+
+            <div className="sm:col-span-3 pt-2 border-t border-slate-100">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Authorized Signature (Shown on Invoices &amp; Quotations)
+              </label>
+
+              <input
+                ref={signatureFileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/jpg,image/webp,image/svg+xml"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleSignatureFileChange(file);
+                }}
+                className="hidden"
+                id="authorized-signature-input"
+              />
+
+              {form.signatureUrl ? (
+                <div className="flex flex-col sm:flex-row items-center gap-4 p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                  <div className="w-44 h-20 bg-white rounded-lg border border-slate-200 p-2 flex items-center justify-center overflow-hidden shrink-0">
+                    <img
+                      src={form.signatureUrl}
+                      alt="Authorized Signature"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
+                  <div className="flex-1 text-center sm:text-left space-y-1">
+                    <p className="text-xs font-bold text-slate-800">Authorized Signature Active</p>
+                    <p className="text-[11px] text-slate-500">
+                      Automatically appears in the Authorized Signature section on invoice previews and generated PDFs.
+                    </p>
+                    <div className="flex items-center justify-center sm:justify-start gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => signatureFileInputRef.current?.click()}
+                        className="px-2.5 py-1 text-xs font-semibold bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-md transition-colors cursor-pointer"
+                      >
+                        Change Signature
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRemoveSignature}
+                        className="px-2.5 py-1 text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-md transition-colors flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={handleSignatureDrop}
+                  onClick={() => signatureFileInputRef.current?.click()}
+                  className="border-2 border-dashed border-slate-200 hover:border-blue-400 hover:bg-slate-50/70 rounded-xl p-4 text-center cursor-pointer transition-colors"
+                >
+                  <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-2">
+                    <PenTool className="w-5 h-5" />
+                  </div>
+                  <p className="text-xs font-semibold text-slate-800">
+                    Click to upload or drag and drop authorized signature
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    PNG, JPG, SVG or WebP (Max 2MB) &bull; Transparent PNG recommended
+                  </p>
+                </div>
+              )}
+
+              {signatureError && (
+                <p className="text-xs text-red-600 font-medium mt-1.5 flex items-center gap-1">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>{signatureError}</span>
+                </p>
+              )}
             </div>
 
             <div className="sm:col-span-3">

@@ -451,9 +451,20 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                       <span className="font-bold text-slate-600 block text-[11px] uppercase">Date &amp; Time</span>
                       <span className="font-semibold text-slate-900">{new Date().toLocaleDateString("en-GB")} {new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
                     </div>
-                    <div>
+                    <div className="flex flex-col items-center justify-end">
                       <span className="font-bold text-slate-600 block text-[11px] uppercase">Authorized Signature</span>
-                      <span className="text-slate-700">__________________</span>
+                      {settings.signatureUrl ? (
+                        <div className="mt-1 flex flex-col items-center">
+                          <img
+                            src={settings.signatureUrl}
+                            alt="Authorized Signature"
+                            className="h-9 max-w-[130px] object-contain"
+                          />
+                          <div className="w-28 border-t border-slate-400 mt-0.5" />
+                        </div>
+                      ) : (
+                        <span className="text-slate-700">__________________</span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -526,6 +537,20 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                     </span>
                   </div>
                 </div>
+
+                {settings.signatureUrl && (
+                  <div className="flex justify-end pt-2">
+                    <div className="flex flex-col items-center">
+                      <img
+                        src={settings.signatureUrl}
+                        alt="Authorized Signature"
+                        className="h-10 max-w-[140px] object-contain"
+                      />
+                      <div className="w-36 border-t border-slate-400 mt-0.5" />
+                      <span className="text-[11px] font-bold text-slate-600 uppercase mt-1">Authorized Signature</span>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -607,6 +632,20 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                     </span>
                   </div>
                 </div>
+
+                {settings.signatureUrl && (
+                  <div className="flex justify-end pt-2">
+                    <div className="flex flex-col items-center">
+                      <img
+                        src={settings.signatureUrl}
+                        alt="Authorized Signature"
+                        className="h-10 max-w-[140px] object-contain"
+                      />
+                      <div className="w-36 border-t border-slate-400 mt-0.5" />
+                      <span className="text-[11px] font-bold text-slate-600 uppercase mt-1">Authorized Signature</span>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

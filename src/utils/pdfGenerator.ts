@@ -429,7 +429,8 @@ function renderNafeesAkInvoiceTemplate(doc: jsPDF, order: Order, settings: Pharm
   doc.setFontSize(8);
   const splitRemarks = doc.splitTextToSize(remarksText, printableWidth - 22);
   const estRemarksH = Math.max(11, splitRemarks.length * 3.8 + 5);
-  const estFooterH = estRemarksH + 14;
+  const estSigBarH = settings.signatureUrl ? 19 : 14;
+  const estFooterH = estRemarksH + estSigBarH;
   const totalSummaryHeight = 3 + estTotalsH + 3 + estFooterH;
 
   if (currentY + totalSummaryHeight > maxPageBottom) {
@@ -624,7 +625,7 @@ function renderTotalsAndFooter(
   doc.setFontSize(8);
   const splitRemarks = doc.splitTextToSize(remarksText, printableWidth - 22);
   const remarksBlockHeight = Math.max(11, splitRemarks.length * 3.8 + 5);
-  const sigBarHeight = 14;
+  const sigBarHeight = settings.signatureUrl ? 19 : 14;
   const footerBoxHeight = remarksBlockHeight + sigBarHeight;
 
   doc.setDrawColor(148, 163, 184);
@@ -650,8 +651,8 @@ function renderTotalsAndFooter(
 
   // Evenly divided 4 centered columns across printableWidth (each 47.5mm)
   const colW = printableWidth / 4;
-  const labelY = dividerY + 4.5;
-  const valY = dividerY + 9.8;
+  const labelY = dividerY + 4.2;
+  const valY = dividerY + (settings.signatureUrl ? 12 : 9.8);
 
   const sigCols = [
     { title: "Prepared By", val: settings.preparedBy || "ADNAN" },
@@ -672,10 +673,29 @@ function renderTotalsAndFooter(
     doc.setTextColor(71, 85, 105);
     doc.text(sc.title, colCenter, labelY, { align: "center", baseline: "middle" });
 
-    doc.setFont("helvetica", idx === 3 ? "normal" : "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text(sc.val, colCenter, valY, { align: "center", baseline: "middle" });
+    if (idx === 3 && settings.signatureUrl) {
+      let drewSignature = false;
+      try {
+        doc.addImage(settings.signatureUrl, colCenter - 13, dividerY + 6.2, 26, 8.5);
+        doc.setDrawColor(100, 116, 139);
+        doc.setLineWidth(0.25);
+        doc.line(colCenter - 15, dividerY + 15.8, colCenter + 15, dividerY + 15.8);
+        drewSignature = true;
+      } catch (e) {
+        console.warn("Could not embed signature in PDF", e);
+      }
+      if (!drewSignature) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.5);
+        doc.setTextColor(15, 23, 42);
+        doc.text(sc.val, colCenter, valY, { align: "center", baseline: "middle" });
+      }
+    } else {
+      doc.setFont("helvetica", idx === 3 ? "normal" : "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(sc.val, colCenter, valY, { align: "center", baseline: "middle" });
+    }
   });
 }
 
@@ -911,6 +931,27 @@ function renderSimpleListTemplate(doc: jsPDF, order: Order, settings: PharmacySe
   simpleRemarks.forEach((ln: string, idx: number) => {
     doc.text(ln, margin + 17, currentY + idx * 4, { baseline: "middle" });
   });
+
+  if (settings.signatureUrl) {
+    let sigY = currentY + simpleRemarks.length * 4 + 4;
+    if (sigY + 18 > maxPageBottom) {
+      doc.addPage();
+      sigY = margin + 6;
+    }
+    try {
+      const sigCenterX = pageWidth - margin - 22;
+      doc.addImage(settings.signatureUrl, sigCenterX - 15, sigY, 30, 10);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.25);
+      doc.line(sigCenterX - 18, sigY + 11, sigCenterX + 18, sigY + 11);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text("Authorized Signature", sigCenterX, sigY + 14.5, { align: "center" });
+    } catch (e) {
+      console.warn("Could not embed signature in simple PDF", e);
+    }
+  }
 
   stampInvoicePageNumbers(doc, margin, pageWidth, pageHeight, dtInfo.fullDateTime);
 }
@@ -1193,6 +1234,27 @@ function renderProfessionalPoTemplate(doc: jsPDF, order: Order, settings: Pharma
   poRemarks.forEach((ln: string, idx: number) => {
     doc.text(ln, margin + 17, currentY + idx * 4, { baseline: "middle" });
   });
+
+  if (settings.signatureUrl) {
+    let sigY = currentY + poRemarks.length * 4 + 4;
+    if (sigY + 18 > maxPageBottom) {
+      doc.addPage();
+      sigY = margin + 6;
+    }
+    try {
+      const sigCenterX = pageWidth - margin - 22;
+      doc.addImage(settings.signatureUrl, sigCenterX - 15, sigY, 30, 10);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.25);
+      doc.line(sigCenterX - 18, sigY + 11, sigCenterX + 18, sigY + 11);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text("Authorized Signature", sigCenterX, sigY + 14.5, { align: "center" });
+    } catch (e) {
+      console.warn("Could not embed signature in PO PDF", e);
+    }
+  }
 
   stampInvoicePageNumbers(doc, margin, pageWidth, pageHeight, dtInfo.fullDateTime);
 }
@@ -1658,6 +1720,13 @@ export function generateQuotationPdf(
 
   // Signature Line
   y += 28;
+  if (settings.signatureUrl) {
+    try {
+      doc.addImage(settings.signatureUrl, pageWidth - margin - 42, y - 12, 34, 11);
+    } catch (e) {
+      console.warn("Could not embed signature in quotation PDF", e);
+    }
+  }
   doc.setDrawColor(148, 163, 184);
   doc.line(pageWidth - margin - 50, y, pageWidth - margin, y);
   doc.setFont("helvetica", "bold");
