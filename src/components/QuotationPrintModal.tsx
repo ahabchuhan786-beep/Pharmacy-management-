@@ -17,18 +17,21 @@ import {
   Clock,
   ArrowRightCircle,
   FileSpreadsheet,
+  ShoppingBag,
 } from "lucide-react";
 
 interface QuotationPrintModalProps {
   quotation: Quotation;
   onClose: () => void;
   onConvertToOrder?: (quotationId: string) => void;
+  onConvertToPurchase?: (quotationId: string) => void;
 }
 
 export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
   quotation,
   onClose,
   onConvertToOrder,
+  onConvertToPurchase,
 }) => {
   const { settings } = useApp();
   const [isDownloading, setIsDownloading] = useState(false);
@@ -146,7 +149,7 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {!isConverted && onConvertToOrder && (
               <button
                 type="button"
@@ -155,7 +158,19 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
                 title="Convert this quotation into a live sales order"
               >
                 <ArrowRightCircle className="w-3.5 h-3.5" />
-                <span>Convert to Order</span>
+                <span>Convert to Sale</span>
+              </button>
+            )}
+
+            {onConvertToPurchase && (
+              <button
+                type="button"
+                onClick={() => onConvertToPurchase(quotation.id)}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-colors shadow-sm cursor-pointer"
+                title="Convert this quotation into a purchase order & add stock"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span>Convert to Purchase</span>
               </button>
             )}
 

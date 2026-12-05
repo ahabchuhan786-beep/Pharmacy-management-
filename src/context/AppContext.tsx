@@ -183,6 +183,18 @@ interface AppContextType {
   deleteMultipleQuotations: (quotationIds: string[]) => void;
   generateNextQuotationNumber: () => string;
   convertQuotationToOrder: (quotationId: string) => { success: boolean; orderId?: string; error?: string };
+  convertQuotationToPurchase: (
+    quotationId: string,
+    options?: {
+      supplierName?: string;
+      supplierInvoiceNo?: string;
+      purchaseDate?: string;
+      paymentStatus?: "Paid" | "Credit" | "Partial";
+      paymentMethod?: "Cash" | "Bank Transfer" | "Cheque" | "Credit";
+      notes?: string;
+      items?: PurchaseItem[];
+    }
+  ) => { success: boolean; purchaseId?: string; purchaseNumber?: string; error?: string };
   loadQuotationIntoDraft: (quotationId: string) => void;
   duplicateQuotation: (quotationId: string) => void;
   resetQuotationsToDefault: () => void;
@@ -2280,6 +2292,125 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { success: true, orderId: newOrderId };
   };
 
+  const convertQuotationToPurchase = (
+    quotationId: string,
+    options?: {
+      supplierName?: string;
+      supplierInvoiceNo?: string;
+      purchaseDate?: string;
+      paymentStatus?: "Paid" | "Credit" | "Partial";
+      paymentMethod?: "Cash" | "Bank Transfer" | "Cheque" | "Credit";
+      notes?: string;
+      items?: PurchaseItem[];
+    }
+  ): { success: boolean; purchaseId?: string; purchaseNumber?: string; error?: string } => {
+    const quot = quotations.find((q) => q.id === quotationId);
+    if (!quot) return { success: false, error: "Quotation not found" };
+
+    if ((!options?.items || options.items.length === 0) && quot.items.length === 0) {
+      return { success: false, error: "Cannot convert an empty quotation with 0 items." };
+    }
+
+    const nowIso = new Date().toISOString();
+    const newPurchaseId = `pur-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newPurchaseNumber = generateNextPurchaseNumber();
+
+    const finalItems: PurchaseItem[] =
+      options?.items && options.items.length > 0
+        ? options.items
+        : quot.items.map((it, idx) => {
+            const normName = normalizeStockKey(it.productName);
+            const matched = currentProducts.find(
+              (p) =>
+                (it.productId && p.id === it.productId) ||
+                (normName && normalizeStockKey(p.name) === normName)
+            );
+            const isPurchaseRateQuote = quot.quotationRateType === "purchase_rate";
+            const rawRate = Number(it.rate) || 0;
+            const derivedCostRate = isPurchaseRateQuote
+              ? rawRate > 0
+                ? rawRate
+                : Number(it.costRate) || matched?.costPrice || 0
+              : Number(it.costRate) || matched?.costPrice || (rawRate > 0 ? Math.round(rawRate * 0.78) : 0);
+            const derivedSalePrice =
+              Number(it.sellRate) ||
+              matched?.price ||
+              (!isPurchaseRateQuote && rawRate > 0
+                ? rawRate
+                : derivedCostRate > 0
+                ? Math.round(derivedCostRate / 0.78)
+                : 0);
+            const qty = Math.max(1, Number(it.quantity) || 1);
+            const bonVal = Math.max(0, Number(it.bon) || 0);
+            const discVal = Math.max(0, Number(it.disc1) || 0);
+            const gross = qty * derivedCostRate;
+            const netAmt = Math.max(0, gross - (gross * discVal) / 100);
+
+            return {
+              id: `pitm-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+              productId: matched?.id || it.productId || `prod-custom-${Date.now()}-${idx}`,
+              productName: matched?.name || it.productName,
+              category: it.category || matched?.category || "General Supplies",
+              batch: it.batch || "",
+              exp: it.exp || "",
+              costRate: derivedCostRate,
+              salePrice: derivedSalePrice,
+              quantity: qty,
+              bon: bonVal,
+              discPercent: discVal,
+              taxPercent: Number(it.sTax) || 0,
+              amount: netAmt,
+            };
+          });
+
+    const subtotal = finalItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+
+    const newPurchase: PurchaseOrder = {
+      id: newPurchaseId,
+      purchaseNumber: newPurchaseNumber,
+      supplierInvoiceNo: options?.supplierInvoiceNo?.trim() || `QT-${quot.quotationNumber}`,
+      supplierName: options?.supplierName?.trim() || quot.customerName || "Direct Supplier",
+      supplierPhone: quot.customerPhone || "",
+      supplierAddress: quot.customerAddress || "",
+      purchaseDate: options?.purchaseDate || new Date().toISOString().split("T")[0],
+      paymentStatus: options?.paymentStatus || "Paid",
+      paymentMethod: options?.paymentMethod || "Cash",
+      items: finalItems,
+      subtotal,
+      discount: 0,
+      tax: 0,
+      grandTotal: subtotal,
+      notes:
+        options?.notes?.trim() ||
+        `Purchase created from Quotation #${quot.quotationNumber}${quot.notes ? `. ${quot.notes}` : ""}`,
+      receivedBy: settings.defaultSalesman || settings.preparedBy || "Admin",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const saveRes = savePurchase(newPurchase);
+    if (!saveRes.success) {
+      return { success: false, error: saveRes.error || "Failed to save purchase order." };
+    }
+
+    setQuotations((prev) =>
+      prev.map((q) =>
+        q.id === quotationId
+          ? {
+              ...q,
+              status: q.status === "Converted to Order" ? q.status : "Converted to Purchase",
+              convertedPurchaseId: newPurchaseId,
+              convertedPurchaseNumber: newPurchaseNumber,
+              convertedPurchaseAt: nowIso,
+              updatedAt: nowIso,
+            }
+          : q
+      )
+    );
+
+    return { success: true, purchaseId: newPurchaseId, purchaseNumber: newPurchaseNumber };
+  };
+
   const loadQuotationIntoDraft = (quotationId: string) => {
     const quot = quotations.find((q) => q.id === quotationId);
     if (!quot) return;
@@ -2894,6 +3025,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteMultipleQuotations,
         generateNextQuotationNumber,
         convertQuotationToOrder,
+        convertQuotationToPurchase,
         loadQuotationIntoDraft,
         duplicateQuotation,
         resetQuotationsToDefault,

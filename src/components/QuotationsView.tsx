@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef } from "react";
 import { useApp } from "../context/AppContext";
-import { Quotation, QuotationItem, QuotationStatus, Product, Customer, QuotationRateType } from "../types";
+import { Quotation, QuotationItem, QuotationStatus, Product, Customer, QuotationRateType, PurchaseItem } from "../types";
 import { convertRupeesToWords } from "../utils/numberToWords";
 import { findMatchingProducts } from "../utils/fuzzyMatch";
 import { ConfirmDeleteModal } from "./ConfirmDeleteModal";
@@ -31,6 +31,7 @@ import {
   PackageCheck,
   PackageX,
   Layers,
+  ShoppingBag,
 } from "lucide-react";
 
 export const QuotationsView: React.FC = () => {
@@ -42,10 +43,12 @@ export const QuotationsView: React.FC = () => {
     generateNextQuotationNumber,
     duplicateQuotation,
     convertQuotationToOrder,
+    convertQuotationToPurchase,
     loadQuotationIntoDraft,
     resetQuotationsToDefault,
     currentProducts,
     customers,
+    purchases,
     settings,
     getItemAvailableStock,
     setActiveNavTab,
@@ -64,6 +67,7 @@ export const QuotationsView: React.FC = () => {
   const [editingQuotation, setEditingQuotation] = useState<Quotation | null>(null);
   const [previewingQuotation, setPreviewingQuotation] = useState<Quotation | null>(null);
   const [convertingQuotation, setConvertingQuotation] = useState<Quotation | null>(null);
+  const [purchasingQuotation, setPurchasingQuotation] = useState<Quotation | null>(null);
 
   // Confirm delete modal state
   const [confirmDeleteModal, setConfirmDeleteModal] = useState<{
@@ -78,8 +82,11 @@ export const QuotationsView: React.FC = () => {
   // Conversion feedback toast/alert
   const [conversionResult, setConversionResult] = useState<{
     success: boolean;
+    type?: "sale" | "purchase";
     orderId?: string;
     orderNumber?: string;
+    purchaseId?: string;
+    purchaseNumber?: string;
     message: string;
   } | null>(null);
 
@@ -87,7 +94,9 @@ export const QuotationsView: React.FC = () => {
   const stats = useMemo(() => {
     const total = quotations.length;
     const totalValue = quotations.reduce((s, q) => s + q.grandTotal, 0);
-    const converted = quotations.filter((q) => q.status === "Converted to Order");
+    const converted = quotations.filter(
+      (q) => q.status === "Converted to Order" || q.status === "Converted to Purchase"
+    );
     const convertedValue = converted.reduce((s, q) => s + q.grandTotal, 0);
     const pending = quotations.filter((q) => q.status === "Draft" || q.status === "Sent" || q.status === "Accepted");
     const pendingValue = pending.reduce((s, q) => s + q.grandTotal, 0);
@@ -169,6 +178,7 @@ export const QuotationsView: React.FC = () => {
       const generatedOrder = orders.find((o) => o.id === res.orderId);
       setConversionResult({
         success: true,
+        type: "sale",
         orderId: res.orderId,
         orderNumber: generatedOrder?.orderNumber || "ORD-NEW",
         message: `Quotation ${quot.quotationNumber} successfully converted to official Sales Order! Stock has been reserved and deducted.`,
@@ -177,7 +187,39 @@ export const QuotationsView: React.FC = () => {
     } else {
       setConversionResult({
         success: false,
+        type: "sale",
         message: res.error || "Failed to convert quotation to order due to stock constraints.",
+      });
+    }
+  };
+
+  const executeConvertToPurchase = (
+    quot: Quotation,
+    options: {
+      supplierName: string;
+      supplierInvoiceNo: string;
+      purchaseDate: string;
+      paymentStatus: "Paid" | "Credit" | "Partial";
+      paymentMethod: "Cash" | "Bank Transfer" | "Cheque" | "Credit";
+      notes: string;
+      items: PurchaseItem[];
+    }
+  ) => {
+    const res = convertQuotationToPurchase(quot.id, options);
+    if (res.success && res.purchaseId) {
+      setConversionResult({
+        success: true,
+        type: "purchase",
+        purchaseId: res.purchaseId,
+        purchaseNumber: res.purchaseNumber || "PUR-NEW",
+        message: `Quotation ${quot.quotationNumber} successfully converted to Purchase Order (${res.purchaseNumber})! Inventory stock has been updated.`,
+      });
+      setPurchasingQuotation(null);
+    } else {
+      setConversionResult({
+        success: false,
+        type: "purchase",
+        message: res.error || "Failed to convert quotation into a purchase order.",
       });
     }
   };
@@ -302,7 +344,7 @@ export const QuotationsView: React.FC = () => {
             )}
             <div>
               <p className="text-xs sm:text-sm font-bold">{conversionResult.message}</p>
-              {conversionResult.success && conversionResult.orderId && (
+              {conversionResult.success && conversionResult.type === "sale" && conversionResult.orderId && (
                 <div className="flex items-center gap-2 mt-2">
                   <button
                     type="button"
@@ -320,6 +362,17 @@ export const QuotationsView: React.FC = () => {
                     className="px-3 py-1 bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100/50 text-xs font-semibold rounded-lg cursor-pointer"
                   >
                     Go to Sales History
+                  </button>
+                </div>
+              )}
+              {conversionResult.success && conversionResult.type === "purchase" && (
+                <div className="flex items-center gap-2 mt-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveNavTab("purchases")}
+                    className="px-3 py-1 bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer"
+                  >
+                    View in Purchases ({conversionResult.purchaseNumber})
                   </button>
                 </div>
               )}
@@ -367,7 +420,8 @@ export const QuotationsView: React.FC = () => {
                 { id: "Draft", label: "Draft" },
                 { id: "Sent", label: "Sent" },
                 { id: "Accepted", label: "Accepted" },
-                { id: "Converted to Order", label: "Converted" },
+                { id: "Converted to Order", label: "Sold" },
+                { id: "Converted to Purchase", label: "Purchased" },
                 { id: "Rejected", label: "Rejected" },
               ].map((tab) => (
                 <button
@@ -485,7 +539,9 @@ export const QuotationsView: React.FC = () => {
               ) : (
                 filteredQuotations.map((quot) => {
                   const isSelected = selectedQuotationIds.includes(quot.id);
-                  const isConverted = quot.status === "Converted to Order";
+                  const isConvertedOrder = quot.status === "Converted to Order" || Boolean(quot.convertedOrderId);
+                  const isConvertedPurchase = quot.status === "Converted to Purchase" || Boolean(quot.convertedPurchaseId);
+                  const isConverted = isConvertedOrder || isConvertedPurchase;
                   const todayStr = new Date().toISOString().split("T")[0];
                   const isExpired = new Date(quot.validUntil) < new Date(todayStr);
 
@@ -561,35 +617,44 @@ export const QuotationsView: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-3 text-center">
-                        <span
-                          className={`inline-block px-2.5 py-1 text-xs font-bold rounded-full border ${
-                            isConverted
-                              ? "bg-purple-50 text-purple-700 border-purple-200"
-                              : quot.status === "Accepted"
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              : quot.status === "Sent"
-                              ? "bg-blue-50 text-blue-700 border-blue-200"
-                              : quot.status === "Rejected"
-                              ? "bg-red-50 text-red-700 border-red-200"
-                              : "bg-slate-100 text-slate-600 border-slate-200"
-                          }`}
-                        >
-                          {quot.status}
-                        </span>
+                        <div className="flex flex-col items-center gap-1">
+                          <span
+                            className={`inline-block px-2.5 py-1 text-xs font-bold rounded-full border ${
+                              quot.status === "Converted to Order"
+                                ? "bg-purple-50 text-purple-700 border-purple-200"
+                                : quot.status === "Converted to Purchase"
+                                ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                : quot.status === "Accepted"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : quot.status === "Sent"
+                                ? "bg-blue-50 text-blue-700 border-blue-200"
+                                : quot.status === "Rejected"
+                                ? "bg-red-50 text-red-700 border-red-200"
+                                : "bg-slate-100 text-slate-600 border-slate-200"
+                            }`}
+                          >
+                            {quot.status}
+                          </span>
+                          {quot.convertedPurchaseNumber && quot.status === "Converted to Order" && (
+                            <span className="text-[10px] font-semibold text-indigo-600">
+                              + {quot.convertedPurchaseNumber}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3 px-3 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          {/* Convert to Order Button */}
-                          {!isConverted ? (
+                        <div className="flex items-center justify-end gap-1 flex-wrap">
+                          {/* Convert to Sale Button */}
+                          {!isConvertedOrder ? (
                             <button
                               type="button"
                               onClick={() => handleOpenConvertModal(quot)}
                               className="flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-xs transition-colors cursor-pointer"
-                              title="Check stock & convert to confirmed sales order"
+                              title="Check stock & convert to Sales Order"
                             >
                               <ArrowRightCircle className="w-3.5 h-3.5" />
-                              <span className="hidden sm:inline">Convert</span>
+                              <span className="hidden sm:inline">Sale</span>
                             </button>
                           ) : (
                             <button
@@ -601,9 +666,31 @@ export const QuotationsView: React.FC = () => {
                                 }
                               }}
                               className="px-2 py-1 text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200 rounded-lg hover:bg-purple-100 cursor-pointer"
-                              title="View Generated Order"
+                              title="View Generated Sale Order"
                             >
-                              Order Placed
+                              Sold
+                            </button>
+                          )}
+
+                          {/* Convert to Purchase Button */}
+                          {!quot.convertedPurchaseId ? (
+                            <button
+                              type="button"
+                              onClick={() => setPurchasingQuotation(quot)}
+                              className="flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-xs transition-colors cursor-pointer"
+                              title="Create Purchase Order & add stock from this quotation"
+                            >
+                              <ShoppingBag className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Purchase</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setActiveNavTab("purchases")}
+                              className="px-2 py-1 text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg hover:bg-indigo-100 cursor-pointer"
+                              title={`Open Purchases (${quot.convertedPurchaseNumber || "Purchased"})`}
+                            >
+                              Purchased
                             </button>
                           )}
 
@@ -698,6 +785,11 @@ export const QuotationsView: React.FC = () => {
             const found = quotations.find((q) => q.id === id);
             if (found) setConvertingQuotation(found);
           }}
+          onConvertToPurchase={(id) => {
+            setPreviewingQuotation(null);
+            const found = quotations.find((q) => q.id === id);
+            if (found) setPurchasingQuotation(found);
+          }}
         />
       )}
 
@@ -711,6 +803,23 @@ export const QuotationsView: React.FC = () => {
             loadQuotationIntoDraft(convertingQuotation.id);
             setConvertingQuotation(null);
           }}
+          onSwitchToPurchase={() => {
+            const q = convertingQuotation;
+            setConvertingQuotation(null);
+            setPurchasingQuotation(q);
+          }}
+        />
+      )}
+
+      {/* --- CONVERT TO PURCHASE ORDER MODAL --- */}
+      {purchasingQuotation && (
+        <ConvertQuotationToPurchaseModal
+          quotation={purchasingQuotation}
+          existingSuppliers={Array.from(
+            new Set(purchases.map((p) => p.supplierName).filter(Boolean))
+          )}
+          onClose={() => setPurchasingQuotation(null)}
+          onConfirmPurchase={(options) => executeConvertToPurchase(purchasingQuotation, options)}
         />
       )}
 
@@ -1106,6 +1215,9 @@ const CreateOrEditQuotationModal: React.FC<CreateModalProps> = ({
       status,
       convertedOrderId: initialQuotation?.convertedOrderId,
       convertedAt: initialQuotation?.convertedAt,
+      convertedPurchaseId: initialQuotation?.convertedPurchaseId,
+      convertedPurchaseNumber: initialQuotation?.convertedPurchaseNumber,
+      convertedPurchaseAt: initialQuotation?.convertedPurchaseAt,
       createdAt: initialQuotation?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -1805,6 +1917,7 @@ interface ConvertModalProps {
   onClose: () => void;
   onConfirmConvert: () => void;
   onLoadDraft: () => void;
+  onSwitchToPurchase?: () => void;
 }
 
 const ConvertQuotationModal: React.FC<ConvertModalProps> = ({
@@ -1812,8 +1925,9 @@ const ConvertQuotationModal: React.FC<ConvertModalProps> = ({
   onClose,
   onConfirmConvert,
   onLoadDraft,
+  onSwitchToPurchase,
 }) => {
-  const { getItemAvailableStock, setActiveNavTab } = useApp();
+  const { getItemAvailableStock } = useApp();
 
   // Audit all items
   const audit = useMemo(() => {
@@ -1929,28 +2043,49 @@ const ConvertQuotationModal: React.FC<ConvertModalProps> = ({
 
           {/* Shortage Warning */}
           {audit.hasAnyShortage && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 space-y-1">
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 space-y-2">
               <p className="font-bold flex items-center gap-1.5">
                 <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
                 <span>Cannot convert directly due to insufficient physical stock</span>
               </p>
               <p className="text-[11px] text-red-700 leading-relaxed">
-                Some items have zero or less available stock than requested. You can either purchase stock first
-                via the <strong>Purchases</strong> tab, or click <strong>"Load into Order Draft"</strong> to adjust
-                quantities or sell available portions.
+                Some items have zero or less available stock than requested. You can convert this quotation directly
+                to a <strong>Purchase Order</strong> to restock first, or click <strong>"Load into Order Draft"</strong> to adjust quantities.
               </p>
+              {onSwitchToPurchase && (
+                <button
+                  type="button"
+                  onClick={onSwitchToPurchase}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-xs cursor-pointer"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  <span>Convert to Purchase (Add Stock First)</span>
+                </button>
+              )}
             </div>
           )}
         </div>
 
         <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={onLoadDraft}
-            className="px-3.5 py-2 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer"
-          >
-            Load into Order Draft (Edit Items)
-          </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={onLoadDraft}
+              className="px-3.5 py-2 text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer"
+            >
+              Load into Order Draft (Edit Items)
+            </button>
+            {onSwitchToPurchase && (
+              <button
+                type="button"
+                onClick={onSwitchToPurchase}
+                className="px-3.5 py-2 text-xs font-bold bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 rounded-xl flex items-center gap-1.5 cursor-pointer"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span>Purchase Stock</span>
+              </button>
+            )}
+          </div>
 
           <div className="flex items-center gap-2">
             <button
@@ -1977,6 +2112,355 @@ const ConvertQuotationModal: React.FC<ConvertModalProps> = ({
           </div>
         </div>
       </div>
+    </div>
+  );
+};
+
+// ==========================================
+// SUBCOMPONENT: CONVERT QUOTATION TO PURCHASE MODAL
+// ==========================================
+interface ConvertToPurchaseModalProps {
+  quotation: Quotation;
+  existingSuppliers: string[];
+  onClose: () => void;
+  onConfirmPurchase: (options: {
+    supplierName: string;
+    supplierInvoiceNo: string;
+    purchaseDate: string;
+    paymentStatus: "Paid" | "Credit" | "Partial";
+    paymentMethod: "Cash" | "Bank Transfer" | "Cheque" | "Credit";
+    notes: string;
+    items: PurchaseItem[];
+  }) => void;
+}
+
+const ConvertQuotationToPurchaseModal: React.FC<ConvertToPurchaseModalProps> = ({
+  quotation,
+  existingSuppliers,
+  onClose,
+  onConfirmPurchase,
+}) => {
+  const { currentProducts } = useApp();
+
+  const [supplierName, setSupplierName] = useState(quotation.customerName || "");
+  const [supplierInvoiceNo, setSupplierInvoiceNo] = useState(`QT-${quotation.quotationNumber}`);
+  const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().split("T")[0]);
+  const [paymentStatus, setPaymentStatus] = useState<"Paid" | "Credit" | "Partial">("Paid");
+  const [paymentMethod, setPaymentMethod] = useState<"Cash" | "Bank Transfer" | "Cheque" | "Credit">("Cash");
+  const [notes, setNotes] = useState(`Purchase created from Quotation #${quotation.quotationNumber}`);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const [items, setItems] = useState<PurchaseItem[]>(() =>
+    quotation.items.map((it, idx) => {
+      const normName = (it.productName || "").toLowerCase().replace(/\s+/g, " ").trim();
+      const matched = currentProducts.find(
+        (p) =>
+          (it.productId && p.id === it.productId) ||
+          p.name.toLowerCase().replace(/\s+/g, " ").trim() === normName
+      );
+      const isPurchaseRateQuote = quotation.quotationRateType === "purchase_rate";
+      const rawRate = Number(it.rate) || 0;
+      const derivedCostRate = isPurchaseRateQuote
+        ? rawRate > 0
+          ? rawRate
+          : Number(it.costRate) || matched?.costPrice || 0
+        : Number(it.costRate) || matched?.costPrice || (rawRate > 0 ? Math.round(rawRate * 0.78) : 0);
+      const derivedSalePrice =
+        Number(it.sellRate) ||
+        matched?.price ||
+        (!isPurchaseRateQuote && rawRate > 0
+          ? rawRate
+          : derivedCostRate > 0
+          ? Math.round(derivedCostRate / 0.78)
+          : 0);
+      const qty = Math.max(1, Number(it.quantity) || 1);
+      const bonVal = Math.max(0, Number(it.bon) || 0);
+      const discVal = Math.max(0, Number(it.disc1) || 0);
+      const gross = qty * derivedCostRate;
+      const netAmt = Math.max(0, gross - (gross * discVal) / 100);
+
+      return {
+        id: `pitm-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        productId: matched?.id || it.productId || `prod-custom-${Date.now()}-${idx}`,
+        productName: matched?.name || it.productName,
+        category: it.category || matched?.category || "General Supplies",
+        batch: it.batch || "",
+        exp: it.exp || "",
+        costRate: derivedCostRate,
+        salePrice: derivedSalePrice,
+        quantity: qty,
+        bon: bonVal,
+        discPercent: discVal,
+        taxPercent: Number(it.sTax) || 0,
+        amount: netAmt,
+      };
+    })
+  );
+
+  const handleUpdatePurchaseItem = (id: string, field: "quantity" | "costRate" | "bon", val: number) => {
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== id) return it;
+        const nextQty = field === "quantity" ? Math.max(1, val || 1) : it.quantity;
+        const nextCost = field === "costRate" ? Math.max(0, val || 0) : it.costRate;
+        const nextBon = field === "bon" ? Math.max(0, val || 0) : it.bon || 0;
+        const gross = nextQty * nextCost;
+        const disc = Number(it.discPercent) || 0;
+        return {
+          ...it,
+          quantity: nextQty,
+          costRate: nextCost,
+          bon: nextBon,
+          amount: Math.max(0, gross - (gross * disc) / 100),
+        };
+      })
+    );
+  };
+
+  const totalPurchaseAmount = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+  const totalIncomingUnits = items.reduce((s, it) => s + (Number(it.quantity) || 0) + (Number(it.bon) || 0), 0);
+
+  const handleConfirm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supplierName.trim()) {
+      setFormError("Please enter Supplier / Distributor Name.");
+      return;
+    }
+    if (items.length === 0) {
+      setFormError("Cannot create an empty purchase order.");
+      return;
+    }
+    setFormError(null);
+    onConfirmPurchase({
+      supplierName: supplierName.trim(),
+      supplierInvoiceNo: supplierInvoiceNo.trim() || `QT-${quotation.quotationNumber}`,
+      purchaseDate,
+      paymentStatus,
+      paymentMethod,
+      notes,
+      items,
+    });
+  };
+
+  return (
+    <div
+      id="convert-quotation-purchase-modal"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
+    >
+      <form
+        onSubmit={handleConfirm}
+        className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200"
+      >
+        <div className="flex items-center justify-between px-5 py-4 bg-slate-900 text-white shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center text-indigo-300">
+              <ShoppingBag className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="font-bold text-sm sm:text-base">Convert Quotation to Purchase Order</h3>
+              <p className="text-xs text-slate-400">
+                {quotation.quotationNumber} • Adds +{totalIncomingUnits} units directly to stock
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 text-slate-400 hover:text-white rounded cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 overflow-y-auto space-y-4">
+          {formError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-semibold text-red-700 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="sm:col-span-2">
+              <label className="block font-bold text-slate-700 mb-1">Supplier / Distributor Name *</label>
+              <input
+                type="text"
+                list="quotation-purchase-suppliers"
+                value={supplierName}
+                onChange={(e) => setSupplierName(e.target.value)}
+                placeholder="Enter supplier or distributor name"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <datalist id="quotation-purchase-suppliers">
+                {existingSuppliers.map((sup) => (
+                  <option key={sup} value={sup} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Supplier Bill / Ref #</label>
+              <input
+                type="text"
+                value={supplierInvoiceNo}
+                onChange={(e) => setSupplierInvoiceNo(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Purchase Date</label>
+              <input
+                type="date"
+                value={purchaseDate}
+                onChange={(e) => setPurchaseDate(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Payment Status</label>
+              <select
+                value={paymentStatus}
+                onChange={(e) => setPaymentStatus(e.target.value as "Paid" | "Credit" | "Partial")}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="Paid">Paid</option>
+                <option value="Credit">Credit</option>
+                <option value="Partial">Partial</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Payment Method</label>
+              <select
+                value={paymentMethod}
+                onChange={(e) =>
+                  setPaymentMethod(e.target.value as "Cash" | "Bank Transfer" | "Cheque" | "Credit")
+                }
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="Cash">Cash</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Cheque">Cheque</option>
+                <option value="Credit">Credit</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                Purchase Items &amp; Cost Rates ({items.length})
+              </span>
+              <span className="text-[11px] font-semibold text-indigo-700">
+                {quotation.quotationRateType === "purchase_rate"
+                  ? "Using quotation Purchase Rate"
+                  : "Using product Cost Rate (editable)"}
+              </span>
+            </div>
+
+            <div className="border border-slate-200 rounded-xl overflow-x-auto text-xs">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 font-semibold text-[11px]">
+                    <th className="py-2 px-3">Product</th>
+                    <th className="py-2 px-2 text-center w-20">Qty</th>
+                    <th className="py-2 px-2 text-center w-16">Bonus</th>
+                    <th className="py-2 px-2 text-right w-28">Cost Rate</th>
+                    <th className="py-2 px-3 text-right">Line Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {items.map((item) => (
+                    <tr key={item.id}>
+                      <td className="py-2 px-3">
+                        <div className="font-semibold text-slate-900">{item.productName}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {item.category} &bull; Sale Rate: Rs. {item.salePrice.toLocaleString()}
+                        </div>
+                      </td>
+                      <td className="py-2 px-2 text-center">
+                        <input
+                          type="number"
+                          min="1"
+                          value={item.quantity}
+                          onChange={(e) =>
+                            handleUpdatePurchaseItem(item.id, "quantity", Number(e.target.value))
+                          }
+                          className="w-16 px-1.5 py-1 text-center font-mono font-bold border border-slate-200 rounded bg-white"
+                        />
+                      </td>
+                      <td className="py-2 px-2 text-center">
+                        <input
+                          type="number"
+                          min="0"
+                          value={item.bon || 0}
+                          onChange={(e) =>
+                            handleUpdatePurchaseItem(item.id, "bon", Number(e.target.value))
+                          }
+                          className="w-14 px-1.5 py-1 text-center font-mono border border-slate-200 rounded bg-white"
+                        />
+                      </td>
+                      <td className="py-2 px-2 text-right">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={item.costRate}
+                          onChange={(e) =>
+                            handleUpdatePurchaseItem(item.id, "costRate", Number(e.target.value))
+                          }
+                          className="w-24 px-1.5 py-1 text-right font-mono font-bold border border-slate-200 rounded bg-white"
+                        />
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono font-bold text-slate-900 tabular-nums">
+                        Rs. {item.amount.toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+            <div className="flex-1">
+              <label className="block font-semibold text-slate-600 mb-1">Purchase Notes</label>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-800"
+              />
+            </div>
+            <div className="text-right shrink-0 pl-2">
+              <span className="text-[11px] font-semibold text-slate-500 block">Total Purchase Bill</span>
+              <span className="text-lg font-black font-mono text-indigo-700 tabular-nums">
+                Rs. {totalPurchaseAmount.toLocaleString()}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-800 cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            id="btn-confirm-quotation-purchase"
+            className="px-5 py-2.5 text-xs sm:text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+          >
+            <ShoppingBag className="w-4 h-4" />
+            <span>Confirm &amp; Add to Purchases</span>
+          </button>
+        </div>
+      </form>
     </div>
   );
 };

@@ -341,6 +341,7 @@ export type QuotationStatus =
   | "Accepted"
   | "Rejected"
   | "Converted to Order"
+  | "Converted to Purchase"
   | "Expired";
 
 export interface Quotation {
@@ -370,6 +371,9 @@ export interface Quotation {
   status: QuotationStatus;
   convertedOrderId?: string;
   convertedAt?: string;
+  convertedPurchaseId?: string;
+  convertedPurchaseNumber?: string;
+  convertedPurchaseAt?: string;
   createdAt: string;
   updatedAt: string;
 }
