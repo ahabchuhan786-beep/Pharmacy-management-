@@ -644,17 +644,17 @@ export const QuotationsView: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-3 text-right">
-                        <div className="flex items-center justify-end gap-1 flex-wrap">
-                          {/* Convert to Sale Button */}
+                        <div className="flex items-center justify-end gap-1">
+                          {/* Convert to Sale / Purchase Modal Button */}
                           {!isConvertedOrder ? (
                             <button
                               type="button"
                               onClick={() => handleOpenConvertModal(quot)}
                               className="flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-xs transition-colors cursor-pointer"
-                              title="Check stock & convert to Sales Order"
+                              title="Check stock & convert to Sales Order or Purchase"
                             >
                               <ArrowRightCircle className="w-3.5 h-3.5" />
-                              <span className="hidden sm:inline">Sale</span>
+                              <span className="hidden sm:inline">Convert</span>
                             </button>
                           ) : (
                             <button
@@ -668,29 +668,7 @@ export const QuotationsView: React.FC = () => {
                               className="px-2 py-1 text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200 rounded-lg hover:bg-purple-100 cursor-pointer"
                               title="View Generated Sale Order"
                             >
-                              Sold
-                            </button>
-                          )}
-
-                          {/* Convert to Purchase Button */}
-                          {!quot.convertedPurchaseId ? (
-                            <button
-                              type="button"
-                              onClick={() => setPurchasingQuotation(quot)}
-                              className="flex items-center gap-1 px-2.5 py-1 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-xs transition-colors cursor-pointer"
-                              title="Create Purchase Order & add stock from this quotation"
-                            >
-                              <ShoppingBag className="w-3.5 h-3.5" />
-                              <span className="hidden sm:inline">Purchase</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setActiveNavTab("purchases")}
-                              className="px-2 py-1 text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg hover:bg-indigo-100 cursor-pointer"
-                              title={`Open Purchases (${quot.convertedPurchaseNumber || "Purchased"})`}
-                            >
-                              Purchased
+                              Order Placed
                             </button>
                           )}
 
