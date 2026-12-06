@@ -26,7 +26,7 @@ export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   "Cleaning & Maintenance",
   "Government Taxes & Fees",
   "Marketing & Promotion",
-  "Miscellaneous / Other",
+  "Miscellaneous / Other"
 ];
 
 export const DEFAULT_SETTINGS: PharmacySettings = {
@@ -46,6 +46,18 @@ export const DEFAULT_SETTINGS: PharmacySettings = {
 };
 
 export const INITIAL_PRODUCTS_V1: Product[] = [
+  {
+    "name": "Certeza Nebulizer 605",
+    "category": "General Supplies",
+    "price": 3850,
+    "costPrice": 3680,
+    "productCode": "PRD-110",
+    "id": "prod-1796572532817-4qkk",
+    "normalizedName": "certeza nebulizer 605",
+    "sourcePriceListVersion": "Price List v1",
+    "createdAt": "2026-12-06T15:55:32.817Z",
+    "updatedAt": "2026-12-06T15:55:32.817Z"
+  },
   {
     "name": "Ortho life Brace Free size",
     "category": "General Supplies",
@@ -230,13 +242,13 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "name": "Chair brown",
     "category": "General Supplies",
     "price": 1350,
-    "costPrice": 1200,
+    "costPrice": 1260,
     "productCode": "PRD-094",
     "id": "prod-1795538962906-d9hw",
     "normalizedName": "chair brown",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-11-24T16:49:22.906Z",
-    "updatedAt": "2026-11-24T16:49:22.906Z"
+    "updatedAt": "2026-12-06T16:04:48.719Z"
   },
   {
     "name": "Chair Fix Chopa",
@@ -278,13 +290,13 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "name": "Stool Jumbo",
     "category": "General Supplies",
     "price": 1850,
-    "costPrice": 1700,
+    "costPrice": 1450,
     "productCode": "PRD-090",
     "id": "prod-1795538732247-8h6d",
     "normalizedName": "stool jumbo",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-11-24T16:45:32.247Z",
-    "updatedAt": "2026-11-24T16:45:32.247Z"
+    "updatedAt": "2026-12-06T16:04:48.719Z"
   },
   {
     "name": "Stool Brown",
@@ -302,13 +314,13 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "name": "Stool Steel IMP",
     "category": "General Supplies",
     "price": 1250,
-    "costPrice": 1150,
+    "costPrice": 900,
     "productCode": "PRD-088",
     "id": "prod-1795538575992-18f1",
     "normalizedName": "stool steel imp",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-11-24T16:42:55.992Z",
-    "updatedAt": "2026-11-24T16:42:55.992Z"
+    "updatedAt": "2026-12-06T16:04:48.719Z"
   },
   {
     "name": "Stool white irani",
@@ -350,13 +362,13 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "name": "Chair black Folding",
     "category": "General Supplies",
     "price": 2000,
-    "costPrice": 1800,
+    "costPrice": 2700,
     "productCode": "PRD-084",
     "id": "prod-1795529275762-auv9",
     "normalizedName": "chair black folding",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-11-24T14:07:55.763Z",
-    "updatedAt": "2026-11-24T14:07:55.766Z"
+    "updatedAt": "2026-12-06T16:04:48.719Z"
   },
   {
     "name": "Surgee Tulle",
@@ -618,9 +630,9 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "normalizedName": "u check nebulizer",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-09-24T19:32:48.928Z",
-    "updatedAt": "2026-11-27T05:44:09.193Z",
+    "updatedAt": "2026-12-06T16:04:48.719Z",
     "productCode": "PRD-018",
-    "costPrice": 3090
+    "costPrice": 3080
   },
   {
     "name": "Nebulizer mask",
@@ -1363,8 +1375,8 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "productCode": "STR-001",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-08-01T08:00:00.000Z",
-    "updatedAt": "2026-11-14T12:17:35.407Z",
-    "costPrice": 1460
+    "updatedAt": "2026-12-06T16:04:48.719Z",
+    "costPrice": 1470
   },
   {
     "id": "prod-v1-2",
@@ -1423,8 +1435,8 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "productCode": "COT-001",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-08-01T08:00:00.000Z",
-    "updatedAt": "2026-08-01T08:00:00.000Z",
-    "costPrice": 43
+    "updatedAt": "2026-12-06T16:04:48.719Z",
+    "costPrice": 50
   },
   {
     "id": "prod-v1-7",
@@ -1603,8 +1615,8 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "productCode": "MED-001",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-08-01T08:00:00.000Z",
-    "updatedAt": "2026-09-18T12:58:12.435Z",
-    "costPrice": 1170
+    "updatedAt": "2026-12-06T16:04:48.719Z",
+    "costPrice": 1570
   },
   {
     "id": "prod-v1-22",
@@ -1748,13 +1760,214 @@ export const INITIAL_PRICE_LIST_VERSION: PriceListVersion = {
   "effectiveDate": "2026-08-01",
   "isCurrent": true,
   "sourceFileName": "AK_Pharmacy_Master_PriceList_2026.pdf",
-  "itemCount": 141,
+  "itemCount": 142,
   "notes": "Master baseline inventory list extracted from AK Pharmacy catalog."
 },
   products: INITIAL_PRODUCTS_V1,
 };
 
 export const INITIAL_PURCHASES: PurchaseOrder[] = [
+  {
+    "id": "pur-1796573088718",
+    "purchaseNumber": "PUR-2026-0005",
+    "supplierInvoiceNo": "BILL-8718",
+    "supplierName": "Bismillah Distribution",
+    "supplierPhone": "+923431909040",
+    "supplierAddress": "Bypass near Gani pump chichawatni",
+    "purchaseDate": "2026-12-06",
+    "paymentStatus": "Paid",
+    "paymentMethod": "Cash",
+    "items": [
+      {
+        "id": "pitm-1796572618074-8nd8",
+        "productId": "prod-1790278368928-r87c",
+        "productName": "U check nebulizer",
+        "category": "General Supplies",
+        "batch": "",
+        "exp": "",
+        "costRate": 3080,
+        "salePrice": 3200,
+        "quantity": 3,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 9240
+      },
+      {
+        "id": "pitm-1796572630638-4d3w",
+        "productId": "prod-1796572532817-4qkk",
+        "productName": "Certeza Nebulizer 605",
+        "category": "General Supplies",
+        "batch": "",
+        "exp": "",
+        "costRate": 3680,
+        "salePrice": 3850,
+        "quantity": 1,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 3680
+      },
+      {
+        "id": "pitm-1796572681798-itu0",
+        "productId": "prod-v1-1",
+        "productName": "Certeza Strip",
+        "category": "Diagnostic Strips",
+        "batch": "",
+        "exp": "",
+        "costRate": 1470,
+        "salePrice": 1500,
+        "quantity": 7,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 10290
+      },
+      {
+        "id": "pitm-1796572791510-mv97",
+        "productId": "prod-v1-21",
+        "productName": "Medisign (Strip)",
+        "category": "Diagnostic Strips",
+        "batch": "",
+        "exp": "",
+        "costRate": 1570,
+        "salePrice": 1500,
+        "quantity": 1,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 1570
+      },
+      {
+        "id": "pitm-1796572808950-o6ps",
+        "productId": "prod-v1-24",
+        "productName": "Facemask Master 50s",
+        "category": "Surgical Disposables",
+        "batch": "",
+        "exp": "",
+        "costRate": 182,
+        "salePrice": 190,
+        "quantity": 10,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 1820
+      },
+      {
+        "id": "pitm-1796572827373-n4cu",
+        "productId": "prod-1794635814204-ytrb",
+        "productName": "Facemask Master children 50s",
+        "category": "General Supplies",
+        "batch": "",
+        "exp": "",
+        "costRate": 180,
+        "salePrice": 190,
+        "quantity": 10,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 1800
+      },
+      {
+        "id": "pitm-1796572910004-hd94",
+        "productId": "prod-1795538962906-d9hw",
+        "productName": "Chair brown",
+        "category": "General Supplies",
+        "batch": "",
+        "exp": "",
+        "costRate": 1260,
+        "salePrice": 1350,
+        "quantity": 1,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 1260
+      },
+      {
+        "id": "pitm-1796572951105-px0z",
+        "productId": "prod-1795529275762-auv9",
+        "productName": "Chair black Folding",
+        "category": "General Supplies",
+        "batch": "",
+        "exp": "",
+        "costRate": 2700,
+        "salePrice": 2850,
+        "quantity": 1,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 2700
+      },
+      {
+        "id": "pitm-1796573010842-cw59",
+        "productId": "prod-1795538732247-8h6d",
+        "productName": "Stool Jumbo",
+        "category": "General Supplies",
+        "batch": "",
+        "exp": "",
+        "costRate": 1450,
+        "salePrice": 1850,
+        "quantity": 1,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 1450
+      },
+      {
+        "id": "pitm-1796573037176-3va6",
+        "productId": "prod-v1-10",
+        "productName": "Syringe 10cc Clinic",
+        "category": "Syringes & Needles",
+        "batch": "",
+        "exp": "",
+        "costRate": 940,
+        "salePrice": 1000,
+        "quantity": 2,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 1880
+      },
+      {
+        "id": "pitm-1796573053189-o6pr",
+        "productId": "prod-v1-6",
+        "productName": "Cotton Roll Imperial 100 gram",
+        "category": "Dressing & Wound Care",
+        "batch": "",
+        "exp": "",
+        "costRate": 50,
+        "salePrice": 55,
+        "quantity": 10,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 500
+      },
+      {
+        "id": "pitm-1796573081920-8li8",
+        "productId": "prod-1795538575992-18f1",
+        "productName": "Stool Steel IMP",
+        "category": "General Supplies",
+        "batch": "",
+        "exp": "",
+        "costRate": 900,
+        "salePrice": 1250,
+        "quantity": 1,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 900
+      }
+    ],
+    "subtotal": 37090,
+    "discount": 0,
+    "tax": 0,
+    "grandTotal": 37090,
+    "notes": "",
+    "receivedBy": "Husnain",
+    "createdAt": "2026-12-06T16:04:48.718Z",
+    "updatedAt": "2026-12-06T16:04:48.719Z"
+  },
   {
     "id": "pur-1796290203896",
     "purchaseNumber": "PUR-2026-0004",
@@ -2118,7 +2331,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
     "licenseNo": "",
     "ntn": "",
     "createdAt": "2026-11-19T11:52:37.135Z",
-    "updatedAt": "2026-12-03T09:30:35.184Z"
+    "updatedAt": "2026-12-06T16:06:54.774Z"
   },
   {
     "id": "cust-1795086620988",
@@ -2135,6 +2348,85 @@ export const INITIAL_CUSTOMERS: Customer[] = [
 ];
 
 export const INITIAL_ORDERS: Order[] = [
+  {
+    "id": "ord-1796573214770-0aoqy7",
+    "orderNumber": "ORD-2026-0021",
+    "customerName": "Al shifa pharmacy",
+    "customerCode": "CUST-002",
+    "customerAddress": "",
+    "customerCity": "Sahiwal",
+    "customerPhone": "",
+    "customerLicenseNo": "",
+    "customerNtn": "",
+    "orderDate": "2026-12-06",
+    "salesman": "Husnain",
+    "summaryNo": "",
+    "notes": "",
+    "items": [
+      {
+        "id": "item-1796573156435-oa4u",
+        "productId": "prod-v1-1",
+        "productName": "Certeza Strip",
+        "quantity": 1,
+        "rate": 1500,
+        "amount": 1500,
+        "batch": "",
+        "exp": "",
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "item-1796573179808-3os4",
+        "productId": "prod-v1-21",
+        "productName": "Medisign (Strip)",
+        "quantity": 1,
+        "rate": 1600,
+        "amount": 1600,
+        "batch": "",
+        "exp": "",
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "item-1796573187278-8oqm",
+        "productId": "prod-1790278368928-r87c",
+        "productName": "U check nebulizer",
+        "quantity": 2,
+        "rate": 3200,
+        "amount": 6400,
+        "batch": "",
+        "exp": "",
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      }
+    ],
+    "subtotal": 9500,
+    "discount": 0,
+    "tax": 0,
+    "advanceTax": 0,
+    "grandTotal": 9500,
+    "grandTotalInWords": "Rupee Nine Thousand Five Hundred",
+    "paidAmount": 0,
+    "pendingAmount": 9500,
+    "previousPendingAmount": 0,
+    "carriedLedgerPending": 0,
+    "paymentStatus": "Unpaid",
+    "paymentMethod": "Cash",
+    "dueDate": "",
+    "paymentNotes": "",
+    "priceListVersion": "Price List v1",
+    "pdfTemplate": "nafees_ak",
+    "status": "Completed",
+    "createdAt": "2026-12-06T14:36:39.675Z",
+    "updatedAt": "2026-12-06T16:06:54.770Z",
+    "totalPayable": 9500
+  },
   {
     "id": "ord-1796290235181-lpp9pk",
     "orderNumber": "ORD-2026-0020",
@@ -3071,9 +3363,12 @@ export const INITIAL_QUOTATIONS: Quotation[] = [
     "advanceTax": 0,
     "grandTotal": 12050,
     "grandTotalInWords": "Rupee Twelve Thousand Fifty",
-    "status": "Draft",
+    "status": "Converted to Purchase",
     "createdAt": "2026-12-04T15:23:34.315Z",
-    "updatedAt": "2026-12-04T15:23:34.315Z"
+    "updatedAt": "2026-12-06T07:00:18.847Z",
+    "convertedPurchaseId": "pur-1796540418847-xcye",
+    "convertedPurchaseNumber": "PUR-2026-0008",
+    "convertedPurchaseAt": "2026-12-06T07:00:18.847Z"
   },
   {
     "id": "quot-1796373984512-kwm6",
@@ -4304,6 +4599,28 @@ export const INITIAL_QUOTATIONS: Quotation[] = [
 export const INITIAL_STOCK_ADJUSTMENTS: StockAdjustment[] = [];
 
 export const INITIAL_RECOVERIES: RecoveryRecord[] = [
+  {
+    "id": "rcv-1796573134590-d8df",
+    "receiptNumber": "RCV-2026-0027",
+    "recoveryDate": "2026-12-05",
+    "recoveryTime": "09:05 PM",
+    "customerId": "cust-1795086620988",
+    "customerName": "Nafess Pharmacy",
+    "customerCode": "CUST-001",
+    "customerPhone": "",
+    "customerAddress": "",
+    "customerCity": "Sahiwal",
+    "previousDue": 1000,
+    "recoveredAmount": 1000,
+    "discountOrAdjustment": 0,
+    "remainingDue": 0,
+    "paymentMethod": "Cash",
+    "collectedBy": "Husnain",
+    "amountInWords": "Rupee One Thousand",
+    "createdAt": "2026-12-06T16:05:34.590Z",
+    "updatedAt": "2026-12-06T16:05:34.593Z",
+    "appliedOrderDeductions": []
+  },
   {
     "id": "rcv-1796411724742-nfk7",
     "receiptNumber": "RCV-2026-0026",
