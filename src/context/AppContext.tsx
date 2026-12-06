@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef } from "react";
 import {
   Customer,
   Expense,
@@ -243,7 +243,19 @@ const RECOVERIES_KEY = "ak_pharmacy_recoveries_v1";
 const DB_INITIALIZED_KEY = "ak_pharmacy_db_initialized_v2";
 
 const normalizeStockKey = (val?: string): string =>
-  (val || "").toLowerCase().replace(/\s+/g, " ").trim();
+  (val || "")
+    .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+
+const safeSetStorage = (key: string, value: string): void => {
+  try {
+    localStorage.setItem(key, value);
+  } catch (err) {
+    console.warn(`Storage write skipped/failed for ${key}:`, err);
+  }
+};
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Navigation
@@ -466,56 +478,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return isAlreadyInitialized ? [] : INITIAL_RECOVERIES;
   });
 
-  // Generate Next Order Number (always max existing sequence + 1 so numbers never duplicate)
-  const generateNextOrderNumber = (currentOrders: Order[]): string => {
+  // Live refs so consecutive saves within the same render tick never see stale closures
+  const priceListVersionsRef = useRef<PriceListVersion[]>(priceListVersions);
+  priceListVersionsRef.current = priceListVersions;
+  const activeVersionIdRef = useRef<string>(activeVersionId);
+  activeVersionIdRef.current = activeVersionId;
+  const purchasesRef = useRef<PurchaseOrder[]>(purchases);
+  purchasesRef.current = purchases;
+  const quotationsRef = useRef<Quotation[]>(quotations);
+  quotationsRef.current = quotations;
+  const returnsRef = useRef<ReturnRecord[]>(returns);
+  returnsRef.current = returns;
+  const expensesRef = useRef<Expense[]>(expenses);
+  expensesRef.current = expenses;
+  const stockAdjustmentsRef = useRef<StockAdjustment[]>(stockAdjustments);
+  stockAdjustmentsRef.current = stockAdjustments;
+
+  const getNextSequenceNumber = (
+    existingNumbers: Array<string | undefined>,
+    prefixPrefix: string
+  ): string => {
     const year = new Date().getFullYear();
-    const prefix = `ORD-${year}-`;
-    let maxSeq = currentOrders.length;
-    currentOrders.forEach((o) => {
-      if (o.orderNumber && o.orderNumber.startsWith(prefix)) {
-        const num = parseInt(o.orderNumber.slice(prefix.length), 10);
-        if (!isNaN(num) && num >= maxSeq) {
-          maxSeq = num;
+    const prefix = `${prefixPrefix}-${year}-`;
+    let maxSeq = existingNumbers.length;
+    existingNumbers.forEach((val) => {
+      if (val && val.startsWith(prefix)) {
+        const parsed = parseInt(val.slice(prefix.length), 10);
+        if (!isNaN(parsed) && parsed >= maxSeq) {
+          maxSeq = parsed;
         }
       }
     });
     return `${prefix}${String(maxSeq + 1).padStart(4, "0")}`;
   };
 
+  // Generate Next Order Number (always max existing sequence + 1 so numbers never duplicate)
+  const generateNextOrderNumber = (currentOrders: Order[]): string =>
+    getNextSequenceNumber(currentOrders.map((o) => o.orderNumber), "ORD");
+
   // Generate Next Quotation Number
-  const generateNextQuotationNumber = (): string => {
-    const nextSeq = quotations.length + 1;
-    const year = new Date().getFullYear();
-    return `QT-${year}-${String(nextSeq).padStart(4, "0")}`;
-  };
+  const generateNextQuotationNumber = (): string =>
+    getNextSequenceNumber(quotationsRef.current.map((q) => q.quotationNumber), "QT");
 
   // Generate Next Purchase Number
-  const generateNextPurchaseNumber = (): string => {
-    const nextSeq = purchases.length + 1;
-    const year = new Date().getFullYear();
-    return `PUR-${year}-${String(nextSeq).padStart(4, "0")}`;
-  };
+  const generateNextPurchaseNumber = (): string =>
+    getNextSequenceNumber(purchasesRef.current.map((p) => p.purchaseNumber), "PUR");
 
   // Generate Next Return Number
-  const generateNextReturnNumber = (): string => {
-    const nextSeq = returns.length + 1;
-    const year = new Date().getFullYear();
-    return `RET-${year}-${String(nextSeq).padStart(4, "0")}`;
-  };
+  const generateNextReturnNumber = (): string =>
+    getNextSequenceNumber(returnsRef.current.map((r) => r.returnNumber), "RET");
 
   // Generate Next Expense Number
-  const generateNextExpenseNumber = (): string => {
-    const nextSeq = expenses.length + 1;
-    const year = new Date().getFullYear();
-    return `EXP-${year}-${String(nextSeq).padStart(4, "0")}`;
-  };
+  const generateNextExpenseNumber = (): string =>
+    getNextSequenceNumber(expensesRef.current.map((e) => e.expenseNumber), "EXP");
 
   // Generate Next Stock Adjustment Number
-  const generateNextAdjustmentNumber = (): string => {
-    const nextSeq = stockAdjustments.length + 1;
-    const year = new Date().getFullYear();
-    return `ADJ-${year}-${String(nextSeq).padStart(4, "0")}`;
-  };
+  const generateNextAdjustmentNumber = (): string =>
+    getNextSequenceNumber(stockAdjustmentsRef.current.map((a) => a.adjustmentNumber), "ADJ");
 
   // Generate Next Receiving Receipt Number
   const generateNextReceiptNumber = (): string => {
@@ -638,59 +657,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
-  // Persistence Effects
+  // Persistence Effects (protected against WebView / QuotaExceededError)
   useEffect(() => {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    safeSetStorage(SETTINGS_KEY, JSON.stringify(settings));
   }, [settings]);
 
   useEffect(() => {
-    localStorage.setItem(VERSIONS_KEY, JSON.stringify(priceListVersions));
+    safeSetStorage(VERSIONS_KEY, JSON.stringify(priceListVersions));
   }, [priceListVersions]);
 
   useEffect(() => {
     if (activeVersionId) {
-      localStorage.setItem(ACTIVE_VERSION_KEY, activeVersionId);
+      safeSetStorage(ACTIVE_VERSION_KEY, activeVersionId);
     }
   }, [activeVersionId]);
 
   useEffect(() => {
-    localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
+    safeSetStorage(ORDERS_KEY, JSON.stringify(orders));
   }, [orders]);
 
   useEffect(() => {
-    localStorage.setItem(PURCHASES_KEY, JSON.stringify(purchases));
+    safeSetStorage(PURCHASES_KEY, JSON.stringify(purchases));
   }, [purchases]);
 
   useEffect(() => {
-    localStorage.setItem(RETURNS_KEY, JSON.stringify(returns));
+    safeSetStorage(RETURNS_KEY, JSON.stringify(returns));
   }, [returns]);
 
   useEffect(() => {
-    localStorage.setItem(CUSTOMERS_KEY, JSON.stringify(customers));
+    safeSetStorage(CUSTOMERS_KEY, JSON.stringify(customers));
   }, [customers]);
 
   useEffect(() => {
-    localStorage.setItem(EXPENSES_KEY, JSON.stringify(expenses));
+    safeSetStorage(EXPENSES_KEY, JSON.stringify(expenses));
   }, [expenses]);
 
   useEffect(() => {
-    localStorage.setItem(INVESTORS_KEY, JSON.stringify(investors));
+    safeSetStorage(INVESTORS_KEY, JSON.stringify(investors));
   }, [investors]);
 
   useEffect(() => {
-    localStorage.setItem(DISTRIBUTIONS_KEY, JSON.stringify(distributions));
+    safeSetStorage(DISTRIBUTIONS_KEY, JSON.stringify(distributions));
   }, [distributions]);
 
   useEffect(() => {
-    localStorage.setItem(QUOTATIONS_KEY, JSON.stringify(quotations));
+    safeSetStorage(QUOTATIONS_KEY, JSON.stringify(quotations));
   }, [quotations]);
 
   useEffect(() => {
-    localStorage.setItem(STOCK_ADJUSTMENTS_KEY, JSON.stringify(stockAdjustments));
+    safeSetStorage(STOCK_ADJUSTMENTS_KEY, JSON.stringify(stockAdjustments));
   }, [stockAdjustments]);
 
   useEffect(() => {
-    localStorage.setItem(RECOVERIES_KEY, JSON.stringify(recoveries));
+    safeSetStorage(RECOVERIES_KEY, JSON.stringify(recoveries));
   }, [recoveries]);
 
   const updateSettings = (newSettings: Partial<PharmacySettings>) => {
@@ -758,9 +777,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updatedAt: new Date().toISOString(),
     };
 
-    setPriceListVersions((prev) =>
-      prev.map((ver) => {
-        if (ver.id === activeVersionId) {
+    setPriceListVersions((prev) => {
+      const targetVerId = prev.some((v) => v.id === activeVersionId) ? activeVersionId : prev[0]?.id;
+      return prev.map((ver) => {
+        if (ver.id === targetVerId) {
           const updatedProds = [newProduct, ...ver.products];
           return {
             ...ver,
@@ -769,15 +789,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           };
         }
         return ver;
-      })
-    );
+      });
+    });
   };
 
   // Update Product in Master
   const updateProductInMaster = (productId: string, updates: Partial<Product>) => {
-    setPriceListVersions((prev) =>
-      prev.map((ver) => {
-        if (ver.id === activeVersionId) {
+    setPriceListVersions((prev) => {
+      const targetVerId = prev.some((v) => v.id === activeVersionId) ? activeVersionId : prev[0]?.id;
+      return prev.map((ver) => {
+        if (ver.id === targetVerId) {
           const updatedProds = ver.products.map((p) => {
             if (p.id === productId) {
               const finalCode = updates.productCode !== undefined 
@@ -793,7 +814,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 costPrice: finalCost,
                 updatedAt: new Date().toISOString() 
               };
-              if (updates.name) updated.normalizedName = updates.name.toLowerCase().trim();
+              if (updates.name) updated.normalizedName = normalizeStockKey(updates.name);
               return updated;
             }
             return p;
@@ -801,8 +822,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return { ...ver, products: updatedProds };
         }
         return ver;
-      })
-    );
+      });
+    });
   };
 
   const generateProductCode = (arg1?: any, arg2?: string) => {
@@ -816,27 +837,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Delete Product from Master
   const deleteProductFromMaster = (productId: string) => {
     const prodToDelete = currentProducts.find((p) => p.id === productId);
-    const prodName = prodToDelete?.name.toLowerCase().trim();
+    const prodName = normalizeStockKey(prodToDelete?.name);
 
-    setPriceListVersions((prev) =>
-      prev.map((ver) => {
-        if (ver.id === activeVersionId) {
+    setPriceListVersions((prev) => {
+      const targetVerId = prev.some((v) => v.id === activeVersionId) ? activeVersionId : prev[0]?.id;
+      return prev.map((ver) => {
+        if (ver.id === targetVerId) {
           const updatedProds = ver.products.filter((p) => p.id !== productId);
           return { ...ver, itemCount: updatedProds.length, products: updatedProds };
         }
         return ver;
-      })
-    );
+      });
+    });
 
     // Clean up corresponding purchases so deleted product stock does not linger or resurrect
     setPurchases((prev) =>
       prev
         .map((pur) => ({
           ...pur,
-          items: pur.items.filter(
+          items: (pur.items || []).filter(
             (it) =>
               it.productId !== productId &&
-              (!prodName || it.productName.toLowerCase().trim() !== prodName)
+              (!prodName || normalizeStockKey(it.productName) !== prodName)
           ),
         }))
         .filter((pur) => pur.items.length > 0)
@@ -847,7 +869,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         prev.filter(
           (adj) =>
             adj.productId !== productId &&
-            (!prodName || adj.productName.toLowerCase().trim() !== prodName)
+            (!prodName || normalizeStockKey(adj.productName) !== prodName)
         )
       );
     }
@@ -855,27 +877,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteMultipleProducts = (productIds: string[]) => {
     const prodsToDelete = currentProducts.filter((p) => productIds.includes(p.id));
-    const prodNames = prodsToDelete.map((p) => p.name.toLowerCase().trim());
+    const prodNames = prodsToDelete.map((p) => normalizeStockKey(p.name)).filter(Boolean);
 
-    setPriceListVersions((prev) =>
-      prev.map((ver) => {
-        if (ver.id === activeVersionId) {
+    setPriceListVersions((prev) => {
+      const targetVerId = prev.some((v) => v.id === activeVersionId) ? activeVersionId : prev[0]?.id;
+      return prev.map((ver) => {
+        if (ver.id === targetVerId) {
           const updatedProds = ver.products.filter((p) => !productIds.includes(p.id));
           return { ...ver, itemCount: updatedProds.length, products: updatedProds };
         }
         return ver;
-      })
-    );
+      });
+    });
 
     // Clean up corresponding purchases
     setPurchases((prev) =>
       prev
         .map((pur) => ({
           ...pur,
-          items: pur.items.filter(
+          items: (pur.items || []).filter(
             (it) =>
               !productIds.includes(it.productId) &&
-              !prodNames.includes(it.productName.toLowerCase().trim())
+              !prodNames.includes(normalizeStockKey(it.productName))
           ),
         }))
         .filter((pur) => pur.items.length > 0)
@@ -885,7 +908,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       prev.filter(
         (adj) =>
           !productIds.includes(adj.productId) &&
-          !prodNames.includes(adj.productName.toLowerCase().trim())
+          !prodNames.includes(normalizeStockKey(adj.productName))
       )
     );
   };
@@ -906,6 +929,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const candNorm = normalizeStockKey(candName);
     if (targetNorm && candNorm && candNorm === targetNorm) return true;
     if (targetId && candId && candId === targetId) {
+      if (candId.startsWith("prod-custom-") && candNorm && targetNorm && candNorm !== targetNorm) {
+        return false;
+      }
       if (candNorm && targetNorm && candNorm !== targetNorm && catalogNormSet.has(candNorm)) {
         return false;
       }
@@ -916,7 +942,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Backfill any previously saved purchased/adjusted custom items missing from master product list
   useEffect(() => {
-    const activeVer = priceListVersions.find((v) => v.id === activeVersionId) || priceListVersions[0];
+    const versionsSnapshot = priceListVersionsRef.current;
+    const activeVer =
+      versionsSnapshot.find((v) => v.id === activeVersionId) || versionsSnapshot[0];
     if (!activeVer) return;
 
     const existingProds = activeVer.products || [];
@@ -926,7 +954,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const nowIso = new Date().toISOString();
 
     purchases.forEach((pur) => {
-      pur.items.forEach((item) => {
+      (pur.items || []).forEach((item) => {
         const norm = normalizeStockKey(item.productName);
         if (!norm) return;
         const alreadyInCatalog =
@@ -941,13 +969,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? Math.round(costVal / 0.78)
               : 0;
           const newId =
-            item.productId && !existingIds.has(item.productId)
+            item.productId && !item.productId.startsWith("prod-custom-") && !existingIds.has(item.productId)
               ? item.productId
               : `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
           const code = generateNextProductCode([...existingProds, ...addedProducts], item.category || "General Supplies");
           const newProd: Product = {
             id: newId,
-            name: item.productName.trim(),
+            name: (item.productName || "").trim(),
             normalizedName: norm,
             category: (item.category || "General Supplies").trim(),
             price: saleVal,
@@ -975,13 +1003,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const costVal = Math.max(0, Number(adj.unitCost) || 0);
         const saleVal = costVal > 0 ? Math.round(costVal / 0.78) : 0;
         const newId =
-          adj.productId && !existingIds.has(adj.productId)
+          adj.productId && !adj.productId.startsWith("prod-custom-") && !existingIds.has(adj.productId)
             ? adj.productId
             : `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const code = generateNextProductCode([...existingProds, ...addedProducts], adj.category || "General Supplies");
         const newProd: Product = {
           id: newId,
-          name: adj.productName.trim(),
+          name: (adj.productName || "").trim(),
           normalizedName: norm,
           category: (adj.category || "General Supplies").trim(),
           price: saleVal,
@@ -998,21 +1026,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     if (addedProducts.length > 0) {
-      setPriceListVersions((prev) =>
-        prev.map((ver) => {
-          if (ver.id === activeVer.id) {
-            const updatedProds = [...addedProducts, ...ver.products];
-            return {
-              ...ver,
-              itemCount: updatedProds.length,
-              products: updatedProds,
-            };
-          }
-          return ver;
-        })
-      );
+      setPriceListVersions((prev) => {
+        const targetVerId = prev.some((v) => v.id === activeVer.id) ? activeVer.id : prev[0]?.id;
+        return prev.map((ver) => {
+          if (ver.id !== targetVerId) return ver;
+          const prevIds = new Set(ver.products.map((p) => p.id));
+          const prevNorms = new Set(ver.products.map((p) => normalizeStockKey(p.name)));
+          const uniqueToAdd = addedProducts.filter(
+            (ap) => !prevIds.has(ap.id) && !prevNorms.has(normalizeStockKey(ap.name))
+          );
+          if (uniqueToAdd.length === 0) return ver;
+          const updatedProds = [...uniqueToAdd, ...ver.products];
+          return {
+            ...ver,
+            itemCount: updatedProds.length,
+            products: updatedProds,
+          };
+        });
+      });
     }
-  }, [purchases.length, stockAdjustments.length, activeVersionId]);
+  }, [purchases, stockAdjustments, activeVersionId]);
 
   // Calculate precise available stock for any item
   const getItemAvailableStock = (
@@ -1797,20 +1830,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Save Purchase (Immediately links/creates catalog products & increases available stock in real time!)
   const savePurchase = (purchase: PurchaseOrder): { success: boolean; error?: string } => {
-    const activeVer = priceListVersions.find((v) => v.id === activeVersionId) || priceListVersions[0];
+    if (!purchase || !Array.isArray(purchase.items) || purchase.items.length === 0) {
+      return { success: false, error: "Purchase order must contain at least one item." };
+    }
+
+    for (const item of purchase.items) {
+      const cleanName = (item?.productName || "").trim();
+      if (!cleanName) {
+        return { success: false, error: "Each purchase item must have a valid product name." };
+      }
+      const qty = Number(item.quantity);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        return { success: false, error: `Purchase quantity for "${cleanName}" must be greater than 0.` };
+      }
+      const cost = Number(item.costRate);
+      if (!Number.isFinite(cost) || cost < 0) {
+        return { success: false, error: `Cost rate for "${cleanName}" cannot be negative.` };
+      }
+    }
+
+    const versionsSnapshot = priceListVersionsRef.current;
+    const activeVer =
+      versionsSnapshot.find((v) => v.id === activeVersionIdRef.current) || versionsSnapshot[0];
     const nowIso = new Date().toISOString();
     const workingCatalog: Product[] = activeVer ? [...activeVer.products] : [];
     const newProductsCreated: Product[] = [];
     const updatedProductsMap = new Map<string, Product>();
 
-    const normalizedItems: PurchaseItem[] = (purchase.items || []).map((item) => {
+    const normalizedItems: PurchaseItem[] = purchase.items.map((item, idx) => {
       const cleanName = (item.productName || "").trim();
       const norm = normalizeStockKey(cleanName);
-      const itemCat = (item.category || "General Supplies").trim();
+      const itemCat = (item.category || "General Supplies").trim() || "General Supplies";
       const costVal = Math.max(0, Number(item.costRate) || 0);
-      const rawSale = Number(item.salePrice) || 0;
+      const rawSale = Math.max(0, Number(item.salePrice) || 0);
+      const qtyVal = Math.max(1, Number(item.quantity) || 1);
+      const bonVal = Math.max(0, Number(item.bon) || 0);
+      const discVal = Math.min(100, Math.max(0, Number(item.discPercent) || 0));
+      const taxVal = Math.max(0, Number(item.taxPercent) || 0);
+      const gross = qtyVal * costVal;
+      const computedAmount = Math.max(0, gross - (gross * discVal) / 100);
+      const finalAmount =
+        Number.isFinite(Number(item.amount)) && Number(item.amount) >= 0
+          ? Number(item.amount)
+          : computedAmount;
+      const safeItemId =
+        item.id || `pitm-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
 
-      // Match existing master product by ID (if same product) or normalized name
+      // Match existing master product by normalized name OR canonical ID
       let matched = workingCatalog.find((p) => {
         if (norm && normalizeStockKey(p.name) === norm) return true;
         if (item.productId && !item.productId.startsWith("prod-custom-") && p.id === item.productId) {
@@ -1821,7 +1887,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (matched) {
         const nextCost = costVal > 0 ? costVal : matched.costPrice;
-        const nextPrice = matched.price > 0 ? matched.price : (rawSale > 0 ? rawSale : (costVal > 0 ? Math.round(costVal / 0.78) : 0));
+        const nextPrice =
+          matched.price > 0
+            ? matched.price
+            : rawSale > 0
+            ? rawSale
+            : costVal > 0
+            ? Math.round(costVal / 0.78)
+            : 0;
         if (nextCost !== matched.costPrice || nextPrice !== matched.price) {
           const updatedProd: Product = {
             ...matched,
@@ -1830,22 +1903,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             updatedAt: nowIso,
           };
           updatedProductsMap.set(matched.id, updatedProd);
-          const idx = workingCatalog.findIndex((p) => p.id === matched!.id);
-          if (idx >= 0) workingCatalog[idx] = updatedProd;
+          const catalogIdx = workingCatalog.findIndex((p) => p.id === matched!.id);
+          if (catalogIdx >= 0) workingCatalog[catalogIdx] = updatedProd;
           matched = updatedProd;
         }
         return {
           ...item,
+          id: safeItemId,
           productId: matched.id,
           productName: matched.name,
           category: itemCat || matched.category,
+          quantity: qtyVal,
+          bon: bonVal,
+          costRate: costVal,
+          discPercent: discVal,
+          taxPercent: taxVal,
           salePrice: rawSale > 0 ? rawSale : matched.price,
+          amount: finalAmount,
         };
       }
 
       // Brand-new product not yet in Master Price List -> auto-create so it appears in Stock immediately!
-      const newProdId = `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const saleVal = rawSale > 0 ? rawSale : (costVal > 0 ? Math.round(costVal / 0.78) : 0);
+      const newProdId = `prod-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const saleVal = rawSale > 0 ? rawSale : costVal > 0 ? Math.round(costVal / 0.78) : 0;
       const newProd: Product = {
         id: newProdId,
         name: cleanName,
@@ -1863,38 +1943,95 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       return {
         ...item,
+        id: safeItemId,
         productId: newProdId,
         productName: cleanName,
         category: itemCat,
+        quantity: qtyVal,
+        bon: bonVal,
+        costRate: costVal,
+        discPercent: discVal,
+        taxPercent: taxVal,
         salePrice: saleVal,
+        amount: finalAmount,
       };
     });
 
+    const calcSubtotal = normalizedItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+    const safePurchaseId =
+      purchase.id || `pur-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const existingById = purchasesRef.current.some((p) => p.id === safePurchaseId);
+    let safePurchaseNumber = (purchase.purchaseNumber || "").trim();
+    if (
+      !safePurchaseNumber ||
+      (!existingById && purchasesRef.current.some((p) => p.purchaseNumber === safePurchaseNumber))
+    ) {
+      safePurchaseNumber = generateNextPurchaseNumber();
+    }
+
     const normalizedPurchase: PurchaseOrder = {
       ...purchase,
+      id: safePurchaseId,
+      purchaseNumber: safePurchaseNumber,
+      supplierInvoiceNo: (purchase.supplierInvoiceNo || "").trim() || `BILL-${Date.now().toString().slice(-4)}`,
+      supplierName: (purchase.supplierName || "").trim() || "Direct Supplier",
       items: normalizedItems,
+      subtotal: Number.isFinite(Number(purchase.subtotal)) ? Number(purchase.subtotal) : calcSubtotal,
+      discount: Number(purchase.discount) || 0,
+      tax: Number(purchase.tax) || 0,
+      grandTotal: Number.isFinite(Number(purchase.grandTotal)) ? Number(purchase.grandTotal) : calcSubtotal,
+      createdAt: purchase.createdAt || nowIso,
       updatedAt: nowIso,
     };
 
-    // Sync any newly added or cost-updated products into active price list version
+    // Synchronously update refs & React state for catalog products so immediate second purchases see them
     if (activeVer && (newProductsCreated.length > 0 || updatedProductsMap.size > 0)) {
+      const nextVersions = versionsSnapshot.map((ver) => {
+        if (ver.id !== activeVer.id) return ver;
+        const refreshed = ver.products.map((p) => updatedProductsMap.get(p.id) || p);
+        const existingIds = new Set(refreshed.map((p) => p.id));
+        const existingNorms = new Set(refreshed.map((p) => normalizeStockKey(p.name)));
+        const uniqueCreated = newProductsCreated.filter(
+          (np) => !existingIds.has(np.id) && !existingNorms.has(normalizeStockKey(np.name))
+        );
+        const finalProds = [...uniqueCreated, ...refreshed];
+        return {
+          ...ver,
+          itemCount: finalProds.length,
+          products: finalProds,
+        };
+      });
+      priceListVersionsRef.current = nextVersions;
+
       setPriceListVersions((prev) =>
         prev.map((ver) => {
-          if (ver.id === activeVer.id) {
-            const refreshed = ver.products.map((p) => updatedProductsMap.get(p.id) || p);
-            const finalProds = [...newProductsCreated, ...refreshed];
-            return {
-              ...ver,
-              itemCount: finalProds.length,
-              products: finalProds,
-            };
-          }
-          return ver;
+          if (ver.id !== activeVer.id) return ver;
+          const refreshed = ver.products.map((p) => updatedProductsMap.get(p.id) || p);
+          const existingIds = new Set(refreshed.map((p) => p.id));
+          const existingNorms = new Set(refreshed.map((p) => normalizeStockKey(p.name)));
+          const uniqueCreated = newProductsCreated.filter(
+            (np) => !existingIds.has(np.id) && !existingNorms.has(normalizeStockKey(np.name))
+          );
+          const finalProds = [...uniqueCreated, ...refreshed];
+          return {
+            ...ver,
+            itemCount: finalProds.length,
+            products: finalProds,
+          };
         })
       );
     }
 
-    // Immediately update local React state -> All components immediately reflect new available stock without refresh!
+    // Synchronously update purchasesRef & React state -> All views immediately reflect new available stock!
+    const existingPurIdx = purchasesRef.current.findIndex((p) => p.id === normalizedPurchase.id);
+    if (existingPurIdx >= 0) {
+      const copy = [...purchasesRef.current];
+      copy[existingPurIdx] = normalizedPurchase;
+      purchasesRef.current = copy;
+    } else {
+      purchasesRef.current = [normalizedPurchase, ...purchasesRef.current];
+    }
+
     setPurchases((prev) => {
       const existingIdx = prev.findIndex((p) => p.id === normalizedPurchase.id);
       if (existingIdx >= 0) {
@@ -1920,6 +2057,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     fetch(`/api/purchases/${purchaseId}`, { method: "DELETE" }).catch((err) =>
       console.warn("Backend delete purchase notice:", err)
     );
+    purchasesRef.current = purchasesRef.current.filter((p) => p.id !== purchaseId);
     setPurchases((prev) => prev.filter((p) => p.id !== purchaseId));
   };
 
@@ -1929,7 +2067,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.warn("Backend delete purchase notice:", err)
       );
     });
-    setPurchases((prev) => prev.filter((p) => !purchaseIds.includes(p.id)));
+    const idSet = new Set(purchaseIds);
+    purchasesRef.current = purchasesRef.current.filter((p) => !idSet.has(p.id));
+    setPurchases((prev) => prev.filter((p) => !idSet.has(p.id)));
   };
 
   // Save Return Record
@@ -2348,8 +2488,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
             return {
               id: `pitm-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
-              productId: matched?.id || it.productId || `prod-custom-${Date.now()}-${idx}`,
-              productName: matched?.name || it.productName,
+              productId:
+                matched?.id ||
+                it.productId ||
+                `prod-custom-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+              productName: matched?.name || (it.productName || "").trim(),
               category: it.category || matched?.category || "General Supplies",
               batch: it.batch || "",
               exp: it.exp || "",
@@ -2840,14 +2983,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Also include any purchased/adjusted item not yet matched in currentProducts so nothing is ever hidden
     const extraProducts: Product[] = [];
     purchases.forEach((pur) => {
-      pur.items.forEach((it) => {
+      (pur.items || []).forEach((it) => {
         const norm = normalizeStockKey(it.productName);
-        if (!norm || coveredNorms.has(norm) || coveredIds.has(it.productId)) return;
+        if (!norm || coveredNorms.has(norm)) return;
+        const safeId =
+          it.productId && !coveredIds.has(it.productId)
+            ? it.productId
+            : `prod-extra-${norm.replace(/[^a-z0-9]+/g, "-")}-${extraProducts.length}`;
         coveredNorms.add(norm);
-        coveredIds.add(it.productId);
+        coveredIds.add(safeId);
         extraProducts.push({
-          id: it.productId,
-          name: it.productName.trim(),
+          id: safeId,
+          name: (it.productName || "").trim(),
           normalizedName: norm,
           category: it.category || "General Supplies",
           price: Number(it.salePrice) || Math.round((Number(it.costRate) || 0) / 0.78),
@@ -2861,12 +3008,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     stockAdjustments.forEach((adj) => {
       const norm = normalizeStockKey(adj.productName);
-      if (!norm || coveredNorms.has(norm) || coveredIds.has(adj.productId)) return;
+      if (!norm || coveredNorms.has(norm)) return;
+      const safeId =
+        adj.productId && !coveredIds.has(adj.productId)
+          ? adj.productId
+          : `prod-extra-adj-${norm.replace(/[^a-z0-9]+/g, "-")}-${extraProducts.length}`;
       coveredNorms.add(norm);
-      coveredIds.add(adj.productId);
+      coveredIds.add(safeId);
       extraProducts.push({
-        id: adj.productId,
-        name: adj.productName.trim(),
+        id: safeId,
+        name: (adj.productName || "").trim(),
         normalizedName: norm,
         category: adj.category || "General Supplies",
         price: adj.unitCost > 0 ? Math.round(adj.unitCost / 0.78) : 0,

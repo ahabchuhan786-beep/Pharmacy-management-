@@ -432,7 +432,7 @@ export const ReportsView: React.FC = () => {
       const q = stockSearchQuery.toLowerCase().trim();
       const matchesSearch =
         !q ||
-        stk.productName.toLowerCase().includes(q) ||
+        (stk.productName || "").toLowerCase().includes(q) ||
         (stk.productCode && stk.productCode.toLowerCase().includes(q));
       return matchesCat && matchesSearch;
     });

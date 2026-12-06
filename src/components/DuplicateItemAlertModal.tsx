@@ -10,6 +10,7 @@ interface DuplicateItemAlertModalProps {
   rate?: number;
   category?: string;
   contextType?: "order" | "purchase";
+  currencySymbol?: string;
   onMergeQuantity: () => void;
   onAddAsSeparate: () => void;
   onCancel: () => void;
@@ -24,6 +25,7 @@ export const DuplicateItemAlertModal: React.FC<DuplicateItemAlertModalProps> = (
   rate,
   category,
   contextType = "order",
+  currencySymbol = "Rs.",
   onMergeQuantity,
   onAddAsSeparate,
   onCancel,
@@ -100,7 +102,7 @@ export const DuplicateItemAlertModal: React.FC<DuplicateItemAlertModalProps> = (
               <div className="text-right">
                 <span className="text-[10px] text-slate-400 block uppercase font-bold">Rate</span>
                 <span className="font-mono font-bold text-slate-800 text-sm">
-                  Rs. {rate.toLocaleString("en-PK")}
+                  {currencySymbol} {rate.toLocaleString("en-PK")}
                 </span>
               </div>
             )}

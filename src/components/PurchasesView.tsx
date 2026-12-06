@@ -105,19 +105,27 @@ export const PurchasesView: React.FC = () => {
   // Suggestions for product name
   const [productSuggestions, setProductSuggestions] = useState<Array<{ name: string; price: number; id: string; category: string }>>([]);
 
+  const normKey = (val?: string) =>
+    (val || "")
+      .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+
   const handleProductInputChange = (val: string) => {
     setProductInput(val);
     setFormError(null);
-    const normVal = val.toLowerCase().replace(/\s+/g, " ").trim();
-    const exactMatch = currentProducts.find(
-      (p) => p.name.toLowerCase().replace(/\s+/g, " ").trim() === normVal
-    );
+    const normVal = normKey(val);
+    const exactMatch = currentProducts.find((p) => normKey(p.name) === normVal);
     if (exactMatch) {
       setSelectedProductId(exactMatch.id);
       setCategory(exactMatch.category || "General Supplies");
       setSalePrice(exactMatch.price);
-      const cost = exactMatch.costPrice !== undefined ? exactMatch.costPrice : Math.round(exactMatch.price * 0.78);
-      if (!costRate) setCostRate(cost);
+      const cost =
+        exactMatch.costPrice !== undefined
+          ? exactMatch.costPrice
+          : Math.round((Number(exactMatch.price) || 0) * 0.78);
+      setCostRate(cost);
     } else {
       setSelectedProductId("");
     }
@@ -144,7 +152,7 @@ export const PurchasesView: React.FC = () => {
     setSalePrice(prod.price);
     // Use the product's configured purchase rate from master inventory
     const matched = currentProducts.find(
-      (p) => p.id === prod.id || p.name.toLowerCase().replace(/\s+/g, " ").trim() === prod.name.toLowerCase().replace(/\s+/g, " ").trim()
+      (p) => p.id === prod.id || normKey(p.name) === normKey(prod.name)
     );
     const cost = matched?.costPrice !== undefined ? matched.costPrice : Math.round(prod.price * 0.78);
     setCostRate(cost);
@@ -166,26 +174,55 @@ export const PurchasesView: React.FC = () => {
     setProductSuggestions([]);
   };
 
+  const resetPurchaseForm = () => {
+    setSupplierName("");
+    setSupplierInvoiceNo("");
+    setSupplierPhone("");
+    setSupplierAddress("");
+    setPurchaseDate(new Date().toISOString().split("T")[0]);
+    setPaymentStatus("Paid");
+    setPaymentMethod("Cash");
+    setNotes("");
+    setPurchaseItems([]);
+    setSelectedModalItemIds([]);
+    setDuplicateModal(null);
+    setFormError(null);
+    resetItemRow();
+  };
+
+  const handleOpenCreateModal = () => {
+    resetPurchaseForm();
+    setIsCreateModalOpen(true);
+  };
+
   const handleAddItem = () => {
     if (!productInput.trim()) {
       setFormError("Please enter a product name before clicking Add.");
       return;
     }
-    setFormError(null);
-    const numQty = Number(quantity) || 1;
+    const numQty = Number(quantity);
+    if (!Number.isFinite(numQty) || numQty <= 0) {
+      setFormError("Quantity must be greater than 0.");
+      return;
+    }
     const numCost = Number(costRate) || 0;
-    const numDisc = Number(discPercent) || 0;
-    const numBon = Number(bon) || 0;
+    if (!Number.isFinite(numCost) || numCost < 0) {
+      setFormError("Cost rate cannot be negative.");
+      return;
+    }
+    setFormError(null);
+    const numDisc = Math.min(100, Math.max(0, Number(discPercent) || 0));
+    const numBon = Math.max(0, Number(bon) || 0);
     const gross = numQty * numCost;
     const discountVal = (gross * numDisc) / 100;
     const netAmount = Math.max(0, gross - discountVal);
 
     // Duplicate detection check
-    const trimmed = productInput.trim().toLowerCase();
+    const trimmedNorm = normKey(productInput);
     const existingIndex = purchaseItems.findIndex(
       (it) =>
         (selectedProductId && it.productId === selectedProductId) ||
-        it.productName.trim().toLowerCase() === trimmed
+        normKey(it.productName) === trimmedNorm
     );
 
     if (existingIndex !== -1) {
@@ -210,8 +247,8 @@ export const PurchasesView: React.FC = () => {
     }
 
     const newItem: PurchaseItem = {
-      id: `pitm-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-      productId: selectedProductId || `prod-custom-${Date.now()}`,
+      id: `pitm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      productId: selectedProductId || `prod-custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       productName: productInput.trim(),
       category: category || "General Supplies",
       batch: batch.trim(),
@@ -263,8 +300,10 @@ export const PurchasesView: React.FC = () => {
     const netAmount = Math.max(0, gross - discountVal);
 
     const newItem: PurchaseItem = {
-      id: `pitm-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-      productId: duplicateModal.productId || `prod-custom-${Date.now()}`,
+      id: `pitm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      productId:
+        duplicateModal.productId ||
+        `prod-custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       productName: duplicateModal.productName,
       category: duplicateModal.category || "General Supplies",
       batch: duplicateModal.batch || "",
@@ -294,8 +333,8 @@ export const PurchasesView: React.FC = () => {
   const modalItemFrequency = useMemo<Record<string, number>>(() => {
     const map: Record<string, number> = {};
     purchaseItems.forEach((it) => {
-      const key = it.productName.trim().toLowerCase();
-      map[key] = (map[key] || 0) + 1;
+      const key = normKey(it.productName);
+      if (key) map[key] = (map[key] || 0) + 1;
     });
     return map;
   }, [purchaseItems]);
@@ -329,8 +368,11 @@ export const PurchasesView: React.FC = () => {
   };
 
   // Summary calculations for new purchase
-  const totalPurchaseAmount = purchaseItems.reduce((sum, it) => sum + it.amount, 0);
-  const totalUnits = purchaseItems.reduce((sum, it) => sum + it.quantity + (it.bon || 0), 0);
+  const totalPurchaseAmount = purchaseItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+  const totalUnits = purchaseItems.reduce(
+    (sum, it) => sum + (Number(it.quantity) || 0) + (Number(it.bon) || 0),
+    0
+  );
 
   const handleSavePurchase = () => {
     setFormError(null);
@@ -342,27 +384,39 @@ export const PurchasesView: React.FC = () => {
     let itemsToSave = [...purchaseItems];
     // Auto-include any filled-in pending item row so users don't lose an item if they click Save without clicking + Add
     if (productInput.trim()) {
-      const numQty = Number(quantity) || 1;
+      const numQty = Number(quantity);
+      if (!Number.isFinite(numQty) || numQty <= 0) {
+        setFormError("Pending item quantity must be greater than 0.");
+        return;
+      }
       const numCost = Number(costRate) || 0;
-      const numDisc = Number(discPercent) || 0;
-      const numBon = Number(bon) || 0;
+      if (!Number.isFinite(numCost) || numCost < 0) {
+        setFormError("Pending item cost rate cannot be negative.");
+        return;
+      }
+      const numDisc = Math.min(100, Math.max(0, Number(discPercent) || 0));
+      const numBon = Math.max(0, Number(bon) || 0);
       const gross = numQty * numCost;
       const netAmount = Math.max(0, gross - (gross * numDisc) / 100);
-      const pendingNorm = productInput.trim().toLowerCase().replace(/\s+/g, " ");
+      const pendingNorm = normKey(productInput);
       const existingMatch = currentProducts.find(
-        (p) =>
-          (selectedProductId && p.id === selectedProductId) ||
-          p.name.toLowerCase().replace(/\s+/g, " ").trim() === pendingNorm
+        (p) => (selectedProductId && p.id === selectedProductId) || normKey(p.name) === pendingNorm
       );
       itemsToSave.push({
-        id: `pitm-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-        productId: existingMatch?.id || selectedProductId || `prod-custom-${Date.now()}`,
+        id: `pitm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        productId:
+          existingMatch?.id ||
+          selectedProductId ||
+          `prod-custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         productName: existingMatch?.name || productInput.trim(),
         category: category || existingMatch?.category || "General Supplies",
         batch: batch.trim(),
         exp: exp.trim(),
         costRate: numCost,
-        salePrice: Number(salePrice) || existingMatch?.price || (numCost > 0 ? Math.round(numCost / 0.78) : 0),
+        salePrice:
+          Number(salePrice) ||
+          existingMatch?.price ||
+          (numCost > 0 ? Math.round(numCost / 0.78) : 0),
         quantity: numQty,
         bon: numBon,
         discPercent: numDisc,
@@ -376,18 +430,21 @@ export const PurchasesView: React.FC = () => {
       return;
     }
 
-    const finalTotalAmount = itemsToSave.reduce((sum, it) => sum + it.amount, 0);
-    const finalTotalUnits = itemsToSave.reduce((sum, it) => sum + it.quantity + (it.bon || 0), 0);
+    const finalTotalAmount = itemsToSave.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+    const finalTotalUnits = itemsToSave.reduce(
+      (sum, it) => sum + (Number(it.quantity) || 0) + (Number(it.bon) || 0),
+      0
+    );
     const purNumber = generateNextPurchaseNumber();
 
     const newPurchase: PurchaseOrder = {
-      id: `pur-${Date.now()}`,
+      id: `pur-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       purchaseNumber: purNumber,
       supplierInvoiceNo: supplierInvoiceNo.trim() || `BILL-${Date.now().toString().slice(-4)}`,
       supplierName: supplierName.trim(),
       supplierPhone: supplierPhone.trim(),
       supplierAddress: supplierAddress.trim(),
-      purchaseDate,
+      purchaseDate: purchaseDate || new Date().toISOString().split("T")[0],
       paymentStatus,
       paymentMethod,
       items: itemsToSave,
@@ -401,18 +458,14 @@ export const PurchasesView: React.FC = () => {
       updatedAt: new Date().toISOString(),
     };
 
-    savePurchase(newPurchase);
-    setIsCreateModalOpen(false);
-    setFormError(null);
+    const saveRes = savePurchase(newPurchase);
+    if (!saveRes.success) {
+      setFormError(saveRes.error || "Failed to save purchase order. Please check item details.");
+      return;
+    }
 
-    // Reset form
-    setSupplierName("");
-    setSupplierInvoiceNo("");
-    setSupplierPhone("");
-    setSupplierAddress("");
-    setNotes("");
-    setPurchaseItems([]);
-    resetItemRow();
+    setIsCreateModalOpen(false);
+    resetPurchaseForm();
 
     setNotification(
       `✓ Purchase ${purNumber} saved! ${itemsToSave.length} item(s) (+${finalTotalUnits} units) added to Stock.`
@@ -422,11 +475,13 @@ export const PurchasesView: React.FC = () => {
 
   // Filtered Purchases list
   const filteredPurchases = purchases.filter((pur) => {
+    const q = searchQuery.toLowerCase();
     const matchesSearch =
-      pur.purchaseNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      pur.supplierName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      pur.supplierInvoiceNo.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      pur.items.some((it) => it.productName.toLowerCase().includes(searchQuery.toLowerCase()));
+      !q ||
+      (pur.purchaseNumber || "").toLowerCase().includes(q) ||
+      (pur.supplierName || "").toLowerCase().includes(q) ||
+      (pur.supplierInvoiceNo || "").toLowerCase().includes(q) ||
+      (pur.items || []).some((it) => (it.productName || "").toLowerCase().includes(q));
 
     const matchesStatus = statusFilter === "all" || pur.paymentStatus === statusFilter;
     return matchesSearch && matchesStatus;
@@ -468,15 +523,18 @@ export const PurchasesView: React.FC = () => {
   };
 
   // Overall Statistics
-  const totalPurchasesSpend = purchases.reduce((sum, p) => sum + p.grandTotal, 0);
+  const totalPurchasesSpend = purchases.reduce((sum, p) => sum + (Number(p.grandTotal) || 0), 0);
   const totalPurchasedItemsCount = purchases.reduce(
-    (sum, p) => sum + p.items.reduce((s, it) => s + it.quantity + (it.bon || 0), 0),
+    (sum, p) =>
+      sum + (p.items || []).reduce((s, it) => s + (Number(it.quantity) || 0) + (Number(it.bon) || 0), 0),
     0
   );
-  const uniqueSuppliers = new Set(purchases.map((p) => p.supplierName)).size;
+  const uniqueSuppliers = new Set(
+    purchases.map((p) => (p.supplierName || "").trim()).filter(Boolean)
+  ).size;
   const pendingCredit = purchases
-    .filter((p) => p.paymentStatus === "Credit")
-    .reduce((sum, p) => sum + p.grandTotal, 0);
+    .filter((p) => p.paymentStatus === "Credit" || p.paymentStatus === "Partial")
+    .reduce((sum, p) => sum + (Number(p.grandTotal) || 0), 0);
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
@@ -517,7 +575,7 @@ export const PurchasesView: React.FC = () => {
 
         <button
           id="btn-open-new-purchase"
-          onClick={() => setIsCreateModalOpen(true)}
+          onClick={handleOpenCreateModal}
           className="flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-sm transition-all cursor-pointer"
         >
           <Plus className="w-4 h-4" />
@@ -717,21 +775,21 @@ export const PurchasesView: React.FC = () => {
                 </tr>
               ) : (
                 filteredPurchases.map((purchase) => {
-                  const itemCount = purchase.items.length;
-                  const totalUnitsInBill = purchase.items.reduce(
-                    (s, it) => s + it.quantity + (it.bon || 0),
+                  const purItems = purchase.items || [];
+                  const itemCount = purItems.length;
+                  const totalUnitsInBill = purItems.reduce(
+                    (s, it) => s + (Number(it.quantity) || 0) + (Number(it.bon) || 0),
                     0
                   );
                   const isSelected = selectedPurchaseIds.includes(purchase.id);
 
                   const existingReturn = returns.find((r) => {
                     if (r.returnType !== "Purchase Return") return false;
-                    const ref = r.referenceNumber.trim().toLowerCase();
-                    const purNo = purchase.purchaseNumber.trim().toLowerCase();
+                    const ref = (r.referenceNumber || "").trim().toLowerCase();
+                    const purNo = (purchase.purchaseNumber || "").trim().toLowerCase();
                     const supInv = (purchase.supplierInvoiceNo || "").trim().toLowerCase();
                     return (
-                      ref === purNo ||
-                      ref.includes(purNo) ||
+                      (purNo !== "" && (ref === purNo || ref.includes(purNo))) ||
                       (supInv !== "" && supInv !== "-" && (ref === supInv || ref.includes(supInv)))
                     );
                   });
@@ -801,7 +859,7 @@ export const PurchasesView: React.FC = () => {
                         </div>
                       </td>
                       <td className="py-3.5 px-4 text-right font-semibold text-slate-900 font-mono">
-                        {settings.currencySymbol} {purchase.grandTotal.toLocaleString()}
+                        {settings.currencySymbol} {(Number(purchase.grandTotal) || 0).toLocaleString()}
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         <div className="flex items-center justify-center gap-2">
@@ -831,7 +889,7 @@ export const PurchasesView: React.FC = () => {
                                 isOpen: true,
                                 title: "Delete Purchase Record",
                                 message: `Are you sure you want to permanently delete purchase order ${purchase.purchaseNumber} from supplier "${purchase.supplierName}"?`,
-                                itemDescription: `Bill: ${purchase.supplierInvoiceNo} | Total: ${settings.currencySymbol} ${purchase.grandTotal.toLocaleString()}`,
+                                itemDescription: `Bill: ${purchase.supplierInvoiceNo || "-"} | Total: ${settings.currencySymbol} ${(Number(purchase.grandTotal) || 0).toLocaleString()}`,
                                 confirmButtonText: "Yes, Delete Purchase",
                                 onConfirm: () => {
                                   deletePurchase(purchase.id);
@@ -1259,7 +1317,7 @@ export const PurchasesView: React.FC = () => {
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {purchaseItems.map((item) => {
-                            const isDuplicate = (modalItemFrequency[item.productName.trim().toLowerCase()] || 0) > 1;
+                            const isDuplicate = (modalItemFrequency[normKey(item.productName)] || 0) > 1;
                             const isSelected = selectedModalItemIds.includes(item.id);
                             return (
                               <tr
@@ -1297,14 +1355,14 @@ export const PurchasesView: React.FC = () => {
                                   {item.batch || "-"} / {item.exp || "-"}
                                 </td>
                                 <td className="py-2 px-3 text-right font-mono">
-                                  Rs. {item.costRate.toLocaleString()}
+                                  Rs. {(Number(item.costRate) || 0).toLocaleString()}
                                 </td>
                                 <td className="py-2 px-3 text-right font-semibold text-slate-900 font-mono">
                                   {item.quantity} {item.bon ? `(+${item.bon})` : ""}
                                 </td>
                                 <td className="py-2 px-3 text-right font-mono">{item.discPercent}%</td>
                                 <td className="py-2 px-3 text-right font-bold text-slate-900 font-mono">
-                                  Rs. {item.amount.toLocaleString()}
+                                  Rs. {(Number(item.amount) || 0).toLocaleString()}
                                 </td>
                                 <td className="py-2 px-3 text-center">
                                   <button
@@ -1450,7 +1508,7 @@ export const PurchasesView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {selectedPurchase.items.map((it) => (
+                    {(selectedPurchase.items || []).map((it) => (
                       <tr key={it.id}>
                         <td className="py-2.5 px-3 font-semibold text-slate-800">
                           {it.productName}
@@ -1462,13 +1520,13 @@ export const PurchasesView: React.FC = () => {
                           {it.batch || "-"} / {it.exp || "-"}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono">
-                          Rs. {it.costRate.toLocaleString()}
+                          Rs. {(Number(it.costRate) || 0).toLocaleString()}
                         </td>
                         <td className="py-2.5 px-3 text-right font-semibold font-mono">
                           {it.quantity} {it.bon ? `(+${it.bon} bon)` : ""}
                         </td>
                         <td className="py-2.5 px-3 text-right font-bold text-slate-900 font-mono">
-                          Rs. {it.amount.toLocaleString()}
+                          Rs. {(Number(it.amount) || 0).toLocaleString()}
                         </td>
                       </tr>
                     ))}
@@ -1479,7 +1537,7 @@ export const PurchasesView: React.FC = () => {
                         Grand Total:
                       </td>
                       <td className="py-2.5 px-3 text-right font-bold text-blue-700 font-mono text-sm">
-                        Rs. {selectedPurchase.grandTotal.toLocaleString()}
+                        Rs. {(Number(selectedPurchase.grandTotal) || 0).toLocaleString()}
                       </td>
                     </tr>
                   </tfoot>

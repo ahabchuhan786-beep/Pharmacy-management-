@@ -216,6 +216,7 @@ export const QuotationsView: React.FC = () => {
       });
       setPurchasingQuotation(null);
     } else {
+      setPurchasingQuotation(null);
       setConversionResult({
         success: false,
         type: "purchase",
@@ -2130,11 +2131,19 @@ const ConvertQuotationToPurchaseModal: React.FC<ConvertToPurchaseModalProps> = (
 
   const [items, setItems] = useState<PurchaseItem[]>(() =>
     quotation.items.map((it, idx) => {
-      const normName = (it.productName || "").toLowerCase().replace(/\s+/g, " ").trim();
+      const normName = (it.productName || "")
+        .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, "")
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .trim();
       const matched = currentProducts.find(
         (p) =>
           (it.productId && p.id === it.productId) ||
-          p.name.toLowerCase().replace(/\s+/g, " ").trim() === normName
+          (p.name || "")
+            .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, "")
+            .toLowerCase()
+            .replace(/\s+/g, " ")
+            .trim() === normName
       );
       const isPurchaseRateQuote = quotation.quotationRateType === "purchase_rate";
       const rawRate = Number(it.rate) || 0;
@@ -2159,7 +2168,10 @@ const ConvertQuotationToPurchaseModal: React.FC<ConvertToPurchaseModalProps> = (
 
       return {
         id: `pitm-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
-        productId: matched?.id || it.productId || `prod-custom-${Date.now()}-${idx}`,
+        productId:
+          matched?.id ||
+          it.productId ||
+          `prod-custom-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
         productName: matched?.name || it.productName,
         category: it.category || matched?.category || "General Supplies",
         batch: it.batch || "",

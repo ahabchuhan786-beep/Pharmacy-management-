@@ -294,10 +294,15 @@ export const SettingsView: React.FC = () => {
         setTimeout(() => {
           window.location.reload();
         }, 1000);
-      } catch {
+      } catch (err) {
+        const isQuota =
+          err instanceof DOMException &&
+          (err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED");
         setBackupStatus({
           type: "error",
-          message: "Failed to parse backup JSON file. Ensure it is a valid PharmaFlow backup.",
+          message: isQuota
+            ? "Browser/device storage limit reached while restoring backup. Please free up space or remove oversized images."
+            : "Failed to parse backup JSON file. Ensure it is a valid PharmaFlow backup.",
         });
       } finally {
         if (jsonFileInputRef.current) jsonFileInputRef.current.value = "";

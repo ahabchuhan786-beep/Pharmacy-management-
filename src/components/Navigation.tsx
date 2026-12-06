@@ -64,15 +64,23 @@ export const Navigation: React.FC<NavigationProps> = ({ children }) => {
 
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() => {
     if (typeof window === "undefined") return true;
-    const saved = localStorage.getItem("ak_pharmacy_desktop_sidebar_open");
-    return saved !== null ? saved === "true" : true;
+    try {
+      const saved = localStorage.getItem("ak_pharmacy_desktop_sidebar_open");
+      return saved !== null ? saved === "true" : true;
+    } catch {
+      return true;
+    }
   });
 
   const toggleDesktopSidebar = () => {
     setDesktopSidebarOpen((prev) => {
       const next = !prev;
       if (typeof window !== "undefined") {
-        localStorage.setItem("ak_pharmacy_desktop_sidebar_open", String(next));
+        try {
+          localStorage.setItem("ak_pharmacy_desktop_sidebar_open", String(next));
+        } catch {
+          // ignore storage quota/security errors
+        }
       }
       return next;
     });

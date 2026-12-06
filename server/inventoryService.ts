@@ -102,6 +102,30 @@ function persistStoreToDisk(): void {
   }
 }
 
+const normalizeStockKey = (val?: string): string =>
+  (val || "")
+    .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+
+const isSameStockItemServer = (
+  targetId?: string,
+  targetNorm?: string,
+  candId?: string,
+  candName?: string
+): boolean => {
+  const candNorm = normalizeStockKey(candName);
+  if (targetNorm && candNorm && candNorm === targetNorm) return true;
+  if (targetId && candId && candId === targetId) {
+    if (candNorm && targetNorm && candNorm !== targetNorm) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+};
+
 // Calculate precise stock metrics for a single item
 export function calculateItemStock(
   productId?: string,
@@ -110,14 +134,13 @@ export function calculateItemStock(
   excludeOrderId?: string
 ) {
   initStore();
-  const norm = (productName || "").toLowerCase().trim();
+  const norm = normalizeStockKey(productName);
 
   // 1. Total purchased quantity
   let totalPurchased = 0;
   for (const pur of state.purchases) {
     for (const it of pur.items) {
-      const itNorm = (it.productName || "").toLowerCase().trim();
-      if ((productId && it.productId === productId) || (norm && itNorm === norm)) {
+      if (isSameStockItemServer(productId, norm, it.productId, it.productName)) {
         totalPurchased += (Number(it.quantity) || 0) + (Number(it.bon) || 0);
       }
     }
@@ -128,8 +151,7 @@ export function calculateItemStock(
   for (const ord of state.orders) {
     if (excludeOrderId && ord.id === excludeOrderId) continue;
     for (const it of ord.items) {
-      const itNorm = (it.productName || "").toLowerCase().trim();
-      if ((productId && it.productId === productId) || (norm && itNorm === norm)) {
+      if (isSameStockItemServer(productId, norm, it.productId, it.productName)) {
         totalSold += (Number(it.quantity) || 0) + (Number(it.bon) || 0);
       }
     }
@@ -141,8 +163,7 @@ export function calculateItemStock(
   if (state.returns) {
     for (const ret of state.returns) {
       for (const it of ret.items) {
-        const itNorm = (it.productName || "").toLowerCase().trim();
-        if ((productId && it.productId === productId) || (norm && itNorm === norm)) {
+        if (isSameStockItemServer(productId, norm, it.productId, it.productName)) {
           const qty = Number(it.quantity) || 0;
           if (ret.returnType === "Sale Return" && it.condition === "Restockable") {
             totalSaleReturns += qty;
@@ -159,8 +180,7 @@ export function calculateItemStock(
   let totalAdjustedDecrease = 0;
   if (state.stockAdjustments) {
     for (const adj of state.stockAdjustments) {
-      const itNorm = (adj.productName || "").toLowerCase().trim();
-      if ((productId && adj.productId === productId) || (norm && itNorm === norm)) {
+      if (isSameStockItemServer(productId, norm, adj.productId, adj.productName)) {
         const qty = Number(adj.quantity) || 0;
         if (adj.type === "Increase") {
           totalAdjustedIncrease += qty;
@@ -208,7 +228,9 @@ export function getStockSummaries(): StockSummaryItem[] {
   const itemMap = new Map<string, { id: string; name: string; category: string; code?: string; price: number }>();
 
   for (const p of products) {
-    itemMap.set(p.name.toLowerCase().trim(), {
+    const key = normalizeStockKey(p.name);
+    if (!key) continue;
+    itemMap.set(key, {
       id: p.id,
       name: p.name,
       category: p.category,
@@ -219,13 +241,14 @@ export function getStockSummaries(): StockSummaryItem[] {
 
   for (const pur of purchases) {
     for (const it of pur.items) {
-      const key = it.productName.toLowerCase().trim();
+      const key = normalizeStockKey(it.productName);
+      if (!key) continue;
       if (!itemMap.has(key)) {
         itemMap.set(key, {
           id: it.productId || `custom-${key}`,
-          name: it.productName,
+          name: (it.productName || "").trim(),
           category: it.category || "General Supplies",
-          price: it.salePrice || Math.round(it.costRate * 1.25),
+          price: Number(it.salePrice) || Math.round((Number(it.costRate) || 0) * 1.25),
         });
       }
     }
@@ -235,13 +258,14 @@ export function getStockSummaries(): StockSummaryItem[] {
 
   for (const item of itemMap.values()) {
     const stock = calculateItemStock(item.id, item.name, memoryState);
+    const itemNorm = normalizeStockKey(item.name);
 
     // Calculate weighted average cost from purchases
     let costSum = 0;
     let count = 0;
     for (const pur of purchases) {
       for (const it of pur.items) {
-        if (it.productId === item.id || it.productName.toLowerCase().trim() === item.name.toLowerCase().trim()) {
+        if (isSameStockItemServer(item.id, itemNorm, it.productId, it.productName)) {
           costSum += Number(it.costRate) || 0;
           count++;
         }
@@ -345,7 +369,7 @@ export async function savePurchaseAtomic(purchase: PurchaseOrder): Promise<{ pur
     initStore();
 
     if (!purchase.id) {
-      purchase.id = `pur-${Date.now()}`;
+      purchase.id = `pur-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     }
 
     if (!Array.isArray(purchase.items) || purchase.items.length === 0) {
