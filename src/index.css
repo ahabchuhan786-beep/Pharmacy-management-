@@ -32,7 +32,8 @@
   }
 
   #invoice-preview-modal,
-  #recovery-receipt-modal {
+  #recovery-receipt-modal,
+  #inventory-pdf-modal {
     position: static !important;
     background: white !important;
     padding: 0 !important;
@@ -42,7 +43,9 @@
   }
 
   #recovery-receipt-modal .recovery-modal-dialog,
-  #recovery-receipt-modal .recovery-modal-scroll {
+  #recovery-receipt-modal .recovery-modal-scroll,
+  #inventory-pdf-modal .inventory-modal-dialog,
+  #inventory-pdf-modal .inventory-modal-scroll {
     max-height: none !important;
     height: auto !important;
     overflow: visible !important;
@@ -55,6 +58,7 @@
   }
 
   #printable-a4-sheet,
+  #inventory-printable-catalog,
   #printable-recovery-sheet:not(.compact-slip-sheet) {
     box-shadow: none !important;
     border: none !important;

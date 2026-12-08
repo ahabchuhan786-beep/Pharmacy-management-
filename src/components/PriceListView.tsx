@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useApp } from "../context/AppContext";
 import { Product } from "../types";
 import { ImportPriceListModal } from "./ImportPriceListModal";
@@ -30,6 +30,8 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
   AlertTriangle,
+  Eye,
+  CheckCircle2,
 } from "lucide-react";
 import { ProductHistoryModal } from "./ProductHistoryModal";
 import {
@@ -96,7 +98,7 @@ export const PriceListView: React.FC = () => {
   const [pdfInStockOnly, setPdfInStockOnly] = useState<boolean>(true);
   const [showPdfMenu, setShowPdfMenu] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
-  const pdfMenuRef = useRef<HTMLDivElement | null>(null);
+  const [pdfNotice, setPdfNotice] = useState<string | null>(null);
 
   // Product History Section state
   const [historyProductId, setHistoryProductId] = useState<string>("all");
@@ -132,17 +134,15 @@ export const PriceListView: React.FC = () => {
   const [editCostPrice, setEditCostPrice] = useState<number | string>(0);
   const [editCode, setEditCode] = useState("");
 
-  // Close PDF dropdown on outside click
+  // Close PDF options dialog on Escape key
   useEffect(() => {
-    const handleOutsideClick = (e: MouseEvent) => {
-      if (pdfMenuRef.current && !pdfMenuRef.current.contains(e.target as Node)) {
-        setShowPdfMenu(false);
-      }
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowPdfMenu(false);
     };
     if (showPdfMenu) {
-      document.addEventListener("mousedown", handleOutsideClick);
+      window.addEventListener("keydown", handleEsc);
     }
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
+    return () => window.removeEventListener("keydown", handleEsc);
   }, [showPdfMenu]);
 
   const activeVer = priceListVersions.find((v) => v.id === activeVersionId) || priceListVersions[0];
@@ -578,7 +578,18 @@ export const PriceListView: React.FC = () => {
       const scopeSlug = inStockOnlyChoice ? "Current_Stock" : "All_Catalog";
       const fileName = `${pName}_${scopeSlug}_${modeSlug}.pdf`;
       const success = await downloadPdfSafely(doc, fileName);
-      if (!success) {
+      if (success) {
+        const modeLabel =
+          mode === "stock_by_name"
+            ? "Stock by Name PDF"
+            : mode === "purchase_only"
+            ? "Purchase Price PDF"
+            : mode === "sale_only"
+            ? "Sale Price PDF"
+            : "Purchase & Sale PDF";
+        setPdfNotice(`${modeLabel} downloaded (${inStockOnlyChoice ? "Current Stock" : "All Items"}).`);
+        setTimeout(() => setPdfNotice(null), 4000);
+      } else {
         setPdfModalInitialMode(mode);
         setPdfModalInitialInStockOnly(inStockOnlyChoice);
         setShowInventoryPdfModal(true);
@@ -671,123 +682,19 @@ export const PriceListView: React.FC = () => {
             <span>Import PDF / Excel</span>
           </button>
 
-          {/* Download PDF Options Dropdown */}
-          <div className="relative" ref={pdfMenuRef}>
-            <button
-              id="btn-export-inventory-pdf"
-              type="button"
-              onClick={() => setShowPdfMenu((prev) => !prev)}
-              disabled={isGeneratingPdf}
-              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-lg shadow-sm transition-all cursor-pointer"
-              title="Choose Stock PDF format (Purchase Rate, Sale Rate, Both, or Stock by Name)"
-            >
-              <Download className="w-4 h-4" />
-              <span>{isGeneratingPdf ? "Generating..." : "Download PDF"}</span>
-              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showPdfMenu ? "rotate-180" : ""}`} />
-            </button>
-
-            {showPdfMenu && (
-              <div
-                id="stock-pdf-options-menu"
-                className="absolute right-0 sm:left-0 mt-2 w-72 bg-white rounded-xl border border-slate-200 shadow-2xl z-40 p-2.5 space-y-2 animate-in fade-in zoom-in-95 duration-150"
-              >
-                <div className="px-2 py-1 border-b border-slate-100">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Stock PDF Scope
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5 mt-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setPdfInStockOnly(true)}
-                      className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border ${
-                        pdfInStockOnly
-                          ? "bg-emerald-600 text-white border-emerald-600"
-                          : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
-                      }`}
-                    >
-                      Current Stock (&gt; 0)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPdfInStockOnly(false)}
-                      className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border ${
-                        !pdfInStockOnly
-                          ? "bg-blue-600 text-white border-blue-600"
-                          : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
-                      }`}
-                    >
-                      All Items ({currentProducts.length})
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Select PDF Format
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleExportPdfWithMode("both", pdfInStockOnly)}
-                    className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer flex items-start justify-between gap-2"
-                  >
-                    <div>
-                      <div className="text-xs font-bold text-slate-900">Purchase &amp; Sale Price PDF</div>
-                      <div className="text-[10px] text-slate-500">Stock + Purchase Rate + Sale Rate</div>
-                    </div>
-                    <FileText className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleExportPdfWithMode("purchase_only", pdfInStockOnly)}
-                    className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50/70 transition-colors cursor-pointer flex items-start justify-between gap-2"
-                  >
-                    <div>
-                      <div className="text-xs font-bold text-emerald-900">Purchase Price Only PDF</div>
-                      <div className="text-[10px] text-emerald-700">Stock + Purchase Rate + Cost Value</div>
-                    </div>
-                    <DollarSign className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleExportPdfWithMode("sale_only", pdfInStockOnly)}
-                    className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/70 transition-colors cursor-pointer flex items-start justify-between gap-2"
-                  >
-                    <div>
-                      <div className="text-xs font-bold text-blue-900">Sale Price Only PDF</div>
-                      <div className="text-[10px] text-blue-700">Stock + Sale Rate + Retail Value</div>
-                    </div>
-                    <Tag className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleExportPdfWithMode("stock_by_name", pdfInStockOnly)}
-                    className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer flex items-start justify-between gap-2"
-                  >
-                    <div>
-                      <div className="text-xs font-bold text-slate-900">Stock by Name Only PDF</div>
-                      <div className="text-[10px] text-slate-500">Product Name, Category &amp; Qty (No Prices)</div>
-                    </div>
-                    <Package className="w-4 h-4 text-slate-700 shrink-0 mt-0.5" />
-                  </button>
-                </div>
-
-                <div className="pt-1.5 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => openPdfPreviewWithOptions("both", pdfInStockOnly)}
-                    className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold cursor-pointer transition-colors"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>Preview &amp; Print A4</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+          {/* Download PDF Options Trigger Button */}
+          <button
+            id="btn-export-inventory-pdf"
+            type="button"
+            onClick={() => setShowPdfMenu(true)}
+            disabled={isGeneratingPdf}
+            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-lg shadow-sm transition-all cursor-pointer"
+            title="Choose Stock PDF format (Purchase Rate, Sale Rate, Both, or Stock by Name)"
+          >
+            <Download className="w-4 h-4" />
+            <span>{isGeneratingPdf ? "Generating..." : "Download PDF"}</span>
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showPdfMenu ? "rotate-180" : ""}`} />
+          </button>
 
           <button
             id="btn-preview-inventory-pdf"
@@ -1894,6 +1801,180 @@ export const PriceListView: React.FC = () => {
         initialPriceMode={pdfModalInitialMode}
         initialInStockOnly={pdfModalInitialInStockOnly}
       />
+
+      {/* Responsive Stock PDF Format Selector Dialog (Never clips on Mobile/APK/Desktop) */}
+      {showPdfMenu && (
+        <div
+          id="stock-pdf-options-menu"
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowPdfMenu(false)}
+        >
+          <div
+            className="w-full sm:max-w-md bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-2xl overflow-hidden animate-scaleUp max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="bg-slate-900 text-white px-4 py-3.5 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center justify-center">
+                  <Download className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-sm text-white">Stock PDF Download Options</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Choose stock scope &amp; rate format
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPdfMenu(false)}
+                className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg cursor-pointer"
+                aria-label="Close PDF Options"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-4 space-y-3.5 overflow-y-auto overscroll-contain">
+              {/* Stock Scope */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  1. Stock Scope
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPdfInStockOnly(true)}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border text-center ${
+                      pdfInStockOnly
+                        ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    Current Stock ({inventoryStats.inStockCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPdfInStockOnly(false)}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border text-center ${
+                      !pdfInStockOnly
+                        ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    All Catalog ({currentProducts.length})
+                  </button>
+                </div>
+              </div>
+
+              {/* Format Cards */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  2. Select Format (Download or Preview)
+                </div>
+
+                {(
+                  [
+                    {
+                      mode: "both" as InventoryPdfPriceMode,
+                      title: "Purchase & Sale Price PDF",
+                      desc: "Stock Qty + Purchase Rate + Sale Rate",
+                      accent: "border-rose-200 bg-rose-50/40 hover:bg-rose-50",
+                      badge: "text-rose-700",
+                    },
+                    {
+                      mode: "purchase_only" as InventoryPdfPriceMode,
+                      title: "Purchase Price Only PDF",
+                      desc: "Stock Qty + Purchase Rate + Cost Value",
+                      accent: "border-emerald-200 bg-emerald-50/40 hover:bg-emerald-50",
+                      badge: "text-emerald-700",
+                    },
+                    {
+                      mode: "sale_only" as InventoryPdfPriceMode,
+                      title: "Sale Price Only PDF",
+                      desc: "Stock Qty + Sale Rate + Retail Value",
+                      accent: "border-blue-200 bg-blue-50/40 hover:bg-blue-50",
+                      badge: "text-blue-700",
+                    },
+                    {
+                      mode: "stock_by_name" as InventoryPdfPriceMode,
+                      title: "Stock by Name Only PDF",
+                      desc: "Product Name, Category & Stock Qty (No Prices)",
+                      accent: "border-slate-200 bg-slate-50/70 hover:bg-slate-100",
+                      badge: "text-slate-700",
+                    },
+                  ] as const
+                ).map((item) => (
+                  <div
+                    key={item.mode}
+                    className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 transition-colors ${item.accent}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleExportPdfWithMode(item.mode, pdfInStockOnly)}
+                      className="flex-1 text-left cursor-pointer min-w-0"
+                    >
+                      <div className={`text-xs font-bold ${item.badge}`}>{item.title}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{item.desc}</div>
+                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openPdfPreviewWithOptions(item.mode, pdfInStockOnly)}
+                        className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        title={`Preview ${item.title}`}
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>View</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExportPdfWithMode(item.mode, pdfInStockOnly)}
+                        className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        title={`Download ${item.title}`}
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>PDF</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => openPdfPreviewWithOptions("both", pdfInStockOnly)}
+                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Open Full A4 Preview &amp; Print</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Download Confirmation Toast */}
+      {pdfNotice && (
+        <div className="fixed bottom-20 md:bottom-6 right-4 left-4 md:left-auto z-50 md:max-w-sm bg-emerald-600 text-white px-4 py-3 rounded-xl shadow-lg flex items-center justify-between gap-3 text-xs sm:text-sm font-semibold">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{pdfNotice}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setPdfNotice(null)}
+            className="text-emerald-100 hover:text-white cursor-pointer font-bold"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Dedicated Purchase Rate Adjustment Modal */}
       <AdjustPurchaseRateModal

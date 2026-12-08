@@ -1443,32 +1443,6 @@ export function generateInventoryPriceListPdf(
   }
 
   safeProducts.forEach((prod, index) => {
-    if (currentY > pageHeight - 20) {
-      doc.addPage();
-      currentY = renderHeader(false);
-    }
-
-    const isEven = index % 2 === 0;
-    if (isEven) {
-      doc.setFillColor(248, 250, 252);
-      doc.rect(margin, currentY, contentWidth, 6.5, "F");
-    }
-
-    doc.setDrawColor(226, 232, 240);
-    doc.setLineWidth(0.15);
-    doc.line(margin, currentY + 6.5, margin + contentWidth, currentY + 6.5);
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7.2);
-    doc.setTextColor(51, 65, 85);
-    doc.text(String(index + 1), margin + 2, currentY + 4.5);
-
-    doc.setFont("courier", "bold");
-    doc.setFontSize(6.8);
-    doc.setTextColor(15, 23, 42);
-    const codeStr = String(prod.productCode || `PRD-${String(index + 1).padStart(3, "0")}`).trim();
-    doc.text(codeStr, margin + 10, currentY + 4.5);
-
     const availStock = getProdStock(prod);
     const pPrice = Number(prod.price) || 0;
     const costPrice = prod.costPrice !== undefined ? Number(prod.costPrice) : Math.round(pPrice * 0.78);
@@ -1479,27 +1453,61 @@ export function generateInventoryPriceListPdf(
     const rawName = String(prod.name || "Unnamed Product").trim();
     const rawCat = String(prod.category || "General").trim();
 
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(priceMode === "stock_by_name" ? 7.5 : 7.0);
+    const nameWidth = priceMode === "stock_by_name" ? 86 : 58;
+    const splitNames = doc.splitTextToSize(rawName, nameWidth);
+    const lineCount = Math.max(1, Array.isArray(splitNames) ? splitNames.length : 1);
+    const rowH = Math.max(6.5, lineCount * 3.8 + 2.7);
+
+    if (currentY + rowH > pageHeight - 16) {
+      doc.addPage();
+      currentY = renderHeader(false);
+    }
+
+    const isEven = index % 2 === 0;
+    if (isEven) {
+      doc.setFillColor(248, 250, 252);
+      doc.rect(margin, currentY, contentWidth, rowH, "F");
+    }
+
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.15);
+    doc.line(margin, currentY + rowH, margin + contentWidth, currentY + rowH);
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.2);
+    doc.setTextColor(51, 65, 85);
+    doc.text(String(index + 1), margin + 2, currentY + 4.4);
+
+    doc.setFont("courier", "bold");
+    doc.setFontSize(6.8);
+    doc.setTextColor(15, 23, 42);
+    const codeStr = String(prod.productCode || `PRD-${String(index + 1).padStart(3, "0")}`).trim();
+    doc.text(codeStr, margin + 10, currentY + 4.4);
+
     if (priceMode === "stock_by_name") {
       doc.setFont("helvetica", "bold");
       doc.setFontSize(7.5);
       doc.setTextColor(15, 23, 42);
-      const splitNames = doc.splitTextToSize(rawName, 86);
-      doc.text(splitNames?.[0] || rawName, margin + 32, currentY + 4.5);
+      (Array.isArray(splitNames) ? splitNames : [rawName]).forEach((line: string, lIdx: number) => {
+        doc.text(line, margin + 32, currentY + 4.4 + lIdx * 3.8);
+      });
 
       doc.setFont("helvetica", "normal");
       doc.setFontSize(6.8);
       doc.setTextColor(100, 116, 139);
       const splitCats = doc.splitTextToSize(rawCat, 30);
-      doc.text(splitCats?.[0] || rawCat, margin + 122, currentY + 4.5);
+      doc.text(splitCats?.[0] || rawCat, margin + 122, currentY + 4.4);
 
       doc.setFont("helvetica", "bold");
       doc.setFontSize(7.5);
       if (availStock <= 0) {
         doc.setTextColor(239, 68, 68);
-        doc.text("0", margin + 165, currentY + 4.5, { align: "right" });
+        doc.text("0", margin + 165, currentY + 4.4, { align: "right" });
       } else {
         doc.setTextColor(16, 185, 129);
-        doc.text(availStock.toLocaleString(), margin + 165, currentY + 4.5, { align: "right" });
+        doc.text(availStock.toLocaleString(), margin + 165, currentY + 4.4, { align: "right" });
       }
 
       const statusLabel = availStock <= 0 ? "Out of Stock" : availStock < 10 ? "Low Stock" : "In Stock";
@@ -1512,28 +1520,29 @@ export function generateInventoryPriceListPdf(
       } else {
         doc.setTextColor(4, 120, 87);
       }
-      doc.text(statusLabel, margin + contentWidth - 2, currentY + 4.5, { align: "right" });
+      doc.text(statusLabel, margin + contentWidth - 2, currentY + 4.4, { align: "right" });
     } else {
       doc.setFont("helvetica", "bold");
       doc.setFontSize(7.0);
       doc.setTextColor(15, 23, 42);
-      const splitNames = doc.splitTextToSize(rawName, 58);
-      doc.text(splitNames?.[0] || rawName, margin + 34, currentY + 4.5);
+      (Array.isArray(splitNames) ? splitNames : [rawName]).forEach((line: string, lIdx: number) => {
+        doc.text(line, margin + 34, currentY + 4.4 + lIdx * 3.8);
+      });
 
       doc.setFont("helvetica", "normal");
       doc.setFontSize(6.5);
       doc.setTextColor(100, 116, 139);
       const splitCats = doc.splitTextToSize(rawCat, 25);
-      doc.text(splitCats?.[0] || rawCat, margin + 96, currentY + 4.5);
+      doc.text(splitCats?.[0] || rawCat, margin + 96, currentY + 4.4);
 
       doc.setFont("helvetica", availStock > 0 ? "bold" : "normal");
       doc.setFontSize(7);
       if (availStock <= 0) {
         doc.setTextColor(239, 68, 68);
-        doc.text("0", margin + 130, currentY + 4.5, { align: "right" });
+        doc.text("0", margin + 130, currentY + 4.4, { align: "right" });
       } else {
         doc.setTextColor(16, 185, 129);
-        doc.text(availStock.toLocaleString(), margin + 130, currentY + 4.5, { align: "right" });
+        doc.text(availStock.toLocaleString(), margin + 130, currentY + 4.4, { align: "right" });
       }
 
       if (priceMode === "purchase_only") {
@@ -1543,14 +1552,14 @@ export function generateInventoryPriceListPdf(
         doc.text(
           `Rs. ${costPrice.toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
           margin + 160,
-          currentY + 4.5,
+          currentY + 4.4,
           { align: "right" }
         );
         doc.setTextColor(15, 23, 42);
         doc.text(
           `Rs. ${Math.round(availStock * costPrice).toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
           margin + contentWidth - 2,
-          currentY + 4.5,
+          currentY + 4.4,
           { align: "right" }
         );
       } else if (priceMode === "sale_only") {
@@ -1560,14 +1569,14 @@ export function generateInventoryPriceListPdf(
         doc.text(
           `Rs. ${pPrice.toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
           margin + 160,
-          currentY + 4.5,
+          currentY + 4.4,
           { align: "right" }
         );
         doc.setTextColor(15, 23, 42);
         doc.text(
           `Rs. ${Math.round(availStock * pPrice).toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
           margin + contentWidth - 2,
-          currentY + 4.5,
+          currentY + 4.4,
           { align: "right" }
         );
       } else {
@@ -1577,56 +1586,59 @@ export function generateInventoryPriceListPdf(
         doc.text(
           `Rs. ${costPrice.toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
           margin + 160,
-          currentY + 4.5,
+          currentY + 4.4,
           { align: "right" }
         );
         doc.setTextColor(15, 23, 42);
         doc.text(
           `Rs. ${pPrice.toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
           margin + contentWidth - 2,
-          currentY + 4.5,
+          currentY + 4.4,
           { align: "right" }
         );
       }
     }
 
-    currentY += 6.5;
+    currentY += rowH;
   });
 
-  if (currentY > pageHeight - 25) {
+  if (currentY > pageHeight - 28) {
     doc.addPage();
     currentY = renderHeader(false);
   }
 
   currentY += 4;
   doc.setFillColor(241, 245, 249);
-  doc.rect(margin, currentY, contentWidth, 13, "F");
+  doc.rect(margin, currentY, contentWidth, 16, "F");
   doc.setDrawColor(203, 213, 225);
-  doc.rect(margin, currentY, contentWidth, 13, "S");
+  doc.rect(margin, currentY, contentWidth, 16, "S");
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(7.5);
   doc.setTextColor(30, 41, 59);
   doc.text(
     `TOTAL ITEMS: ${safeProducts.length} Products   •   TOTAL STOCK UNITS: ${totalStockUnits.toLocaleString()}`,
-    margin + 5,
-    currentY + 5.2
+    margin + 4,
+    currentY + 5.5
   );
 
   if (priceMode === "stock_by_name") {
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.5);
+    doc.setFontSize(6.8);
     doc.setTextColor(100, 116, 139);
     doc.text(
       "Stock-by-Name sheet generated without pricing columns.",
-      margin + 5,
-      currentY + 10
+      margin + 4,
+      currentY + 11.5
     );
   } else if (priceMode === "purchase_only") {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.8);
+    doc.setTextColor(4, 120, 87);
     doc.text(
-      `TOTAL PURCHASE STOCK VALUE: Rs. ${Math.round(totalCostStockValue).toLocaleString("en-PK")}`,
-      margin + contentWidth - 5,
-      currentY + 5.2,
+      `PURCHASE STOCK VALUE: Rs. ${Math.round(totalCostStockValue).toLocaleString("en-PK")}`,
+      margin + contentWidth - 4,
+      currentY + 5.5,
       { align: "right" }
     );
     doc.setFont("helvetica", "normal");
@@ -1634,14 +1646,17 @@ export function generateInventoryPriceListPdf(
     doc.setTextColor(100, 116, 139);
     doc.text(
       "Calculated at purchase cost rates in Pakistani Rupees (PKR).",
-      margin + 5,
-      currentY + 10
+      margin + 4,
+      currentY + 11.5
     );
   } else if (priceMode === "sale_only") {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.8);
+    doc.setTextColor(30, 64, 175);
     doc.text(
-      `TOTAL SALE STOCK VALUE: Rs. ${Math.round(totalSaleStockValue).toLocaleString("en-PK")}`,
-      margin + contentWidth - 5,
-      currentY + 5.2,
+      `SALE STOCK VALUE: Rs. ${Math.round(totalSaleStockValue).toLocaleString("en-PK")}`,
+      margin + contentWidth - 4,
+      currentY + 5.5,
       { align: "right" }
     );
     doc.setFont("helvetica", "normal");
@@ -1649,23 +1664,24 @@ export function generateInventoryPriceListPdf(
     doc.setTextColor(100, 116, 139);
     doc.text(
       "Calculated at retail sale rates in Pakistani Rupees (PKR).",
-      margin + 5,
-      currentY + 10
+      margin + 4,
+      currentY + 11.5
     );
   } else {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.setTextColor(4, 120, 87);
     doc.text(
-      `COST VALUE: Rs. ${Math.round(totalCostStockValue).toLocaleString("en-PK")}   |   SALE VALUE: Rs. ${Math.round(totalSaleStockValue).toLocaleString("en-PK")}`,
-      margin + contentWidth - 5,
-      currentY + 5.2,
-      { align: "right" }
+      `PURCHASE VALUE: Rs. ${Math.round(totalCostStockValue).toLocaleString("en-PK")}`,
+      margin + 4,
+      currentY + 11.5
     );
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.5);
-    doc.setTextColor(100, 116, 139);
+    doc.setTextColor(30, 64, 175);
     doc.text(
-      "All rates quoted in Pakistani Rupees (PKR). Subject to change in revised price list editions.",
-      margin + 5,
-      currentY + 10
+      `SALE VALUE: Rs. ${Math.round(totalSaleStockValue).toLocaleString("en-PK")}`,
+      margin + contentWidth - 4,
+      currentY + 11.5,
+      { align: "right" }
     );
   }
 
