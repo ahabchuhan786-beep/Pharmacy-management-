@@ -1,7 +1,12 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Product, PriceListVersion, PharmacySettings, StockSummaryItem } from "../types";
-import { generateInventoryPriceListPdf, downloadPdfSafely, getPdfBlobUrl } from "../utils/pdfGenerator";
+import {
+  generateInventoryPriceListPdf,
+  downloadPdfSafely,
+  getPdfBlobUrl,
+  InventoryPdfPriceMode,
+} from "../utils/pdfGenerator";
 import {
   X,
   Download,
@@ -11,8 +16,6 @@ import {
   FileText,
   CheckCircle2,
   Package,
-  Layers,
-  Sparkles,
 } from "lucide-react";
 
 interface InventoryPdfModalProps {
@@ -22,6 +25,8 @@ interface InventoryPdfModalProps {
   version: PriceListVersion;
   settings: PharmacySettings;
   stockSummaries?: StockSummaryItem[];
+  initialPriceMode?: InventoryPdfPriceMode;
+  initialInStockOnly?: boolean;
 }
 
 export const InventoryPdfModal: React.FC<InventoryPdfModalProps> = ({
@@ -31,11 +36,24 @@ export const InventoryPdfModal: React.FC<InventoryPdfModalProps> = ({
   version,
   settings,
   stockSummaries,
+  initialPriceMode = "both",
+  initialInStockOnly = false,
 }) => {
   const [searchFilter, setSearchFilter] = useState("");
+  const [priceMode, setPriceMode] = useState<InventoryPdfPriceMode>(initialPriceMode);
+  const [inStockOnly, setInStockOnly] = useState<boolean>(initialInStockOnly);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setPriceMode(initialPriceMode);
+      setInStockOnly(initialInStockOnly);
+      setPdfError(null);
+      setDownloadSuccess(false);
+    }
+  }, [isOpen, initialPriceMode, initialInStockOnly]);
 
   const stockMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -48,30 +66,83 @@ export const InventoryPdfModal: React.FC<InventoryPdfModalProps> = ({
     return map;
   }, [stockSummaries]);
 
+  const getStockQty = (prod: Product) =>
+    stockMap.get(prod.id) ?? stockMap.get((prod.name || "").toLowerCase().trim()) ?? 0;
+
+  const scopedProducts = useMemo(() => {
+    if (!inStockOnly) return products;
+    return products.filter((p) => getStockQty(p) > 0);
+  }, [products, inStockOnly, stockMap]);
+
   const filteredProducts = useMemo(() => {
-    if (!searchFilter.trim()) return products;
+    if (!searchFilter.trim()) return scopedProducts;
     const q = searchFilter.toLowerCase().trim();
-    return products.filter(
+    return scopedProducts.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
         (p.productCode && p.productCode.toLowerCase().includes(q)) ||
         (p.category && p.category.toLowerCase().includes(q))
     );
-  }, [products, searchFilter]);
+  }, [scopedProducts, searchFilter]);
 
-  const totalCatalogValue = useMemo(() => {
-    return products.reduce((sum, p) => sum + (Number(p.price) || 0), 0);
-  }, [products]);
+  const summaryTotals = useMemo(() => {
+    let totalUnits = 0;
+    let totalCostVal = 0;
+    let totalSaleVal = 0;
+    filteredProducts.forEach((p) => {
+      const qty = getStockQty(p);
+      const sale = Number(p.price) || 0;
+      const cost = p.costPrice !== undefined ? Number(p.costPrice) : Math.round(sale * 0.78);
+      totalUnits += qty;
+      totalCostVal += qty * cost;
+      totalSaleVal += qty * sale;
+    });
+    return {
+      totalUnits,
+      totalCostVal: Math.round(totalCostVal),
+      totalSaleVal: Math.round(totalSaleVal),
+    };
+  }, [filteredProducts, stockMap]);
 
   if (!isOpen) return null;
 
-  const fileName = `${(settings.pharmacyName || "AK_Pharmacy").replace(/\s+/g, "_")}_Inventory_Catalog_${(version?.versionName || "v1").replace(/\s+/g, "_")}.pdf`;
+  const modeSlug =
+    priceMode === "stock_by_name"
+      ? "Stock_By_Name"
+      : priceMode === "purchase_only"
+      ? "Purchase_Rate"
+      : priceMode === "sale_only"
+      ? "Sale_Rate"
+      : "Purchase_and_Sale";
+  const scopeSlug = inStockOnly ? "Current_Stock" : "All_Catalog";
+  const fileName = `${(settings.pharmacyName || "PharmaFlow").replace(/\s+/g, "_")}_${scopeSlug}_${modeSlug}.pdf`;
+
+  const bannerTitle =
+    priceMode === "stock_by_name"
+      ? inStockOnly
+        ? "Current Stock Sheet (By Name)"
+        : "Master Stock List (By Name)"
+      : priceMode === "purchase_only"
+      ? inStockOnly
+        ? "Current Stock — Purchase Rate"
+        : "Inventory Catalog — Purchase Rate"
+      : priceMode === "sale_only"
+      ? inStockOnly
+        ? "Current Stock — Sale Rate"
+        : "Inventory Catalog — Sale Rate"
+      : inStockOnly
+      ? "Current Stock — Purchase & Sale Rates"
+      : "Master Price List & Catalog";
 
   const handleDownloadPdf = async () => {
     try {
       setPdfError(null);
       setIsDownloading(true);
-      const doc = generateInventoryPriceListPdf(products, version, settings, stockSummaries);
+      const doc = generateInventoryPriceListPdf(filteredProducts, version, settings, stockSummaries, {
+        priceMode,
+        inStockOnly: false, // already scoped & filtered above
+        titleOverride: bannerTitle.toUpperCase(),
+      });
       const ok = await downloadPdfSafely(doc, fileName);
       if (ok) {
         setDownloadSuccess(true);
@@ -89,7 +160,11 @@ export const InventoryPdfModal: React.FC<InventoryPdfModalProps> = ({
 
   const handleOpenPdfInNewTab = async () => {
     try {
-      const doc = generateInventoryPriceListPdf(products, version, settings, stockSummaries);
+      const doc = generateInventoryPriceListPdf(filteredProducts, version, settings, stockSummaries, {
+        priceMode,
+        inStockOnly: false,
+        titleOverride: bannerTitle.toUpperCase(),
+      });
       if (Capacitor.isNativePlatform()) {
         await downloadPdfSafely(doc, fileName);
         return;
@@ -109,7 +184,7 @@ export const InventoryPdfModal: React.FC<InventoryPdfModalProps> = ({
   return (
     <div
       id="inventory-pdf-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-2 sm:p-4"
       onClick={onClose}
     >
       <div
@@ -119,20 +194,20 @@ export const InventoryPdfModal: React.FC<InventoryPdfModalProps> = ({
         {/* Top Header Controls (Hidden when printing) */}
         <div className="print:hidden bg-slate-900 text-white px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0 border-b border-slate-800">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center justify-center shrink-0">
               <FileText className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="font-bold text-sm sm:text-base text-white">
-                  Master Inventory & Price List Catalog PDF
+                  Stock & Inventory PDF Export
                 </h3>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-400/30">
                   {version?.versionName || "Catalog v1"}
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                {products.length} Products &bull; Total Value: Rs. {totalCatalogValue.toLocaleString()}
+                {filteredProducts.length} Items &bull; {summaryTotals.totalUnits.toLocaleString()} Units in Stock
               </p>
             </div>
           </div>
@@ -194,35 +269,94 @@ export const InventoryPdfModal: React.FC<InventoryPdfModalProps> = ({
           </div>
         </div>
 
-        {/* Filter bar (Hidden when printing) */}
-        <div className="print:hidden bg-slate-50 p-3 border-b border-slate-200 flex items-center justify-between gap-3 text-xs shrink-0">
-          <div className="relative flex-1 max-w-sm">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Search product name, code, or category..."
-              value={searchFilter}
-              onChange={(e) => setSearchFilter(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs outline-none focus:border-blue-500"
-            />
+        {/* Options & Filter Bar (Hidden when printing) */}
+        <div className="print:hidden bg-slate-50 p-3 border-b border-slate-200 space-y-2.5 text-xs shrink-0">
+          {/* Row 1: PDF Price Mode & Stock Scope Selectors */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-slate-500 uppercase mr-1">PDF Format:</span>
+              {(
+                [
+                  { id: "both", label: "Purchase & Sale Price" },
+                  { id: "purchase_only", label: "Purchase Price Only" },
+                  { id: "sale_only", label: "Sale Price Only" },
+                  { id: "stock_by_name", label: "Stock by Name Only" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPriceMode(opt.id)}
+                  className={`px-2.5 py-1.5 rounded-lg font-bold transition-all cursor-pointer border ${
+                    priceMode === opt.id
+                      ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
+                      : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg p-0.5">
+              <button
+                type="button"
+                onClick={() => setInStockOnly(true)}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-md font-bold transition-all cursor-pointer ${
+                  inStockOnly
+                    ? "bg-emerald-600 text-white shadow-2xs"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <Package className="w-3 h-3" />
+                <span>Current Stock (&gt; 0)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInStockOnly(false)}
+                className={`px-2.5 py-1 rounded-md font-bold transition-all cursor-pointer ${
+                  !inStockOnly
+                    ? "bg-blue-600 text-white shadow-2xs"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                All Items ({products.length})
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-3 text-slate-600 font-medium">
-            <span>Showing: <strong>{filteredProducts.length}</strong> of {products.length} items</span>
-            <span className="hidden md:inline text-slate-400">&bull;</span>
-            <span className="hidden md:inline font-mono text-[11px] text-slate-500">
-              Lic: {settings.licenseNo || "Direct"}
-            </span>
+
+          {/* Row 2: Search & Count */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="relative flex-1 min-w-[200px] max-w-sm">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Search product name, code, or category..."
+                value={searchFilter}
+                onChange={(e) => setSearchFilter(e.target.value)}
+                className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs outline-none focus:border-blue-500"
+              />
+            </div>
+            <div className="flex items-center gap-3 text-slate-600 font-medium">
+              <span>
+                Showing: <strong>{filteredProducts.length}</strong> items
+              </span>
+              <span className="hidden md:inline text-slate-400">&bull;</span>
+              <span className="hidden md:inline font-mono text-[11px] text-slate-500">
+                Lic: {settings.licenseNo || "Direct"}
+              </span>
+            </div>
           </div>
         </div>
 
         {/* Scrollable Printable Sheet View */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-100 flex justify-center">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6 bg-slate-100 flex justify-center">
           <div
             id="inventory-printable-catalog"
-            className="w-full max-w-[210mm] bg-white border border-slate-300 shadow-md p-6 sm:p-8 flex flex-col text-slate-800 print:border-none print:shadow-none print:p-4 print:m-0"
+            className="w-full max-w-[210mm] bg-white border border-slate-300 shadow-md p-5 sm:p-8 flex flex-col text-slate-800 print:border-none print:shadow-none print:p-4 print:m-0"
           >
             {/* Catalog Banner Header */}
-            <div className="border-b-2 border-slate-900 pb-4 mb-4 flex justify-between items-start">
+            <div className="border-b-2 border-slate-900 pb-4 mb-4 flex flex-wrap justify-between items-start gap-3">
               <div>
                 <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
                   {settings.pharmacyName || "AK PHARMACY"}
@@ -236,10 +370,10 @@ export const InventoryPdfModal: React.FC<InventoryPdfModalProps> = ({
               </div>
               <div className="text-right">
                 <span className="inline-block px-3 py-1 bg-slate-900 text-white font-bold text-xs uppercase tracking-wider rounded">
-                  Master Price List & Catalog
+                  {bannerTitle}
                 </span>
                 <p className="text-xs font-mono font-bold text-slate-800 mt-1.5">
-                  Edition: {version?.versionName || "Catalog v1"}
+                  Edition: {version?.versionName || "Catalog v1"} &bull; {inStockOnly ? "In-Stock Only" : "All Items"}
                 </p>
                 <p className="text-[11px] text-slate-500">
                   Date: {new Date().toLocaleDateString("en-GB")}
@@ -257,45 +391,96 @@ export const InventoryPdfModal: React.FC<InventoryPdfModalProps> = ({
                     <th className="py-2 px-3">Product Description</th>
                     <th className="py-2 px-3">Category</th>
                     <th className="py-2 px-3 text-right w-16">Stock</th>
-                    <th className="py-2 px-3 text-right w-24 text-emerald-300">Purchase Rate</th>
-                    <th className="py-2 px-3 text-right w-24">Sale Rate</th>
+                    {priceMode === "stock_by_name" && (
+                      <th className="py-2 px-3 text-right w-24">Status</th>
+                    )}
+                    {(priceMode === "both" || priceMode === "purchase_only") && (
+                      <th className="py-2 px-3 text-right w-24 text-emerald-300">Purchase Rate</th>
+                    )}
+                    {priceMode === "purchase_only" && (
+                      <th className="py-2 px-3 text-right w-28">Cost Value</th>
+                    )}
+                    {(priceMode === "both" || priceMode === "sale_only") && (
+                      <th className="py-2 px-3 text-right w-24">Sale Rate</th>
+                    )}
+                    {priceMode === "sale_only" && (
+                      <th className="py-2 px-3 text-right w-28">Sale Value</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {filteredProducts.map((prod, idx) => {
-                    const availStock = stockMap.get(prod.id) ?? stockMap.get((prod.name || "").toLowerCase().trim()) ?? 0;
-                    const costPrice = prod.costPrice !== undefined ? prod.costPrice : Math.round(prod.price * 0.78);
-                    return (
-                      <tr
-                        key={prod.id || idx}
-                        className={idx % 2 === 0 ? "bg-slate-50/70" : "bg-white"}
-                      >
-                        <td className="py-2 px-2 text-center font-mono text-slate-500 text-[11px]">
-                          {idx + 1}
-                        </td>
-                        <td className="py-2 px-2.5 font-mono font-bold text-blue-900 text-[11px]">
-                          {prod.productCode || `PRD-${String(idx + 1).padStart(3, "0")}`}
-                        </td>
-                        <td className="py-2 px-3 font-semibold text-slate-900">
-                          {prod.name}
-                        </td>
-                        <td className="py-2 px-3 text-slate-500 text-[11px]">
-                          {prod.category || "General Supplies"}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono font-bold">
-                          <span className={availStock > 0 ? "text-emerald-700" : "text-rose-600"}>
-                            {availStock.toLocaleString()}
-                          </span>
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono font-bold text-emerald-800 bg-emerald-50/30">
-                          Rs. {costPrice.toLocaleString("en-PK")}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
-                          Rs. {Number(prod.price).toLocaleString("en-PK")}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {filteredProducts.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                        No products found for this filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredProducts.map((prod, idx) => {
+                      const availStock = getStockQty(prod);
+                      const salePrice = Number(prod.price) || 0;
+                      const costPrice = prod.costPrice !== undefined ? Number(prod.costPrice) : Math.round(salePrice * 0.78);
+                      return (
+                        <tr
+                          key={prod.id || idx}
+                          className={idx % 2 === 0 ? "bg-slate-50/70" : "bg-white"}
+                        >
+                          <td className="py-2 px-2 text-center font-mono text-slate-500 text-[11px]">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2 px-2.5 font-mono font-bold text-blue-900 text-[11px]">
+                            {prod.productCode || `PRD-${String(idx + 1).padStart(3, "0")}`}
+                          </td>
+                          <td className="py-2 px-3 font-semibold text-slate-900">
+                            {prod.name}
+                          </td>
+                          <td className="py-2 px-3 text-slate-500 text-[11px]">
+                            {prod.category || "General Supplies"}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono font-bold">
+                            <span className={availStock > 0 ? "text-emerald-700" : "text-rose-600"}>
+                              {availStock.toLocaleString()}
+                            </span>
+                          </td>
+                          {priceMode === "stock_by_name" && (
+                            <td className="py-2 px-3 text-right text-[11px] font-bold">
+                              <span
+                                className={
+                                  availStock <= 0
+                                    ? "text-rose-600"
+                                    : availStock < 10
+                                    ? "text-amber-600"
+                                    : "text-emerald-700"
+                                }
+                              >
+                                {availStock <= 0 ? "Out of Stock" : availStock < 10 ? "Low Stock" : "In Stock"}
+                              </span>
+                            </td>
+                          )}
+                          {(priceMode === "both" || priceMode === "purchase_only") && (
+                            <td className="py-2 px-3 text-right font-mono font-bold text-emerald-800 bg-emerald-50/30">
+                              Rs. {costPrice.toLocaleString("en-PK")}
+                            </td>
+                          )}
+                          {priceMode === "purchase_only" && (
+                            <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
+                              Rs. {Math.round(availStock * costPrice).toLocaleString("en-PK")}
+                            </td>
+                          )}
+                          {(priceMode === "both" || priceMode === "sale_only") && (
+                            <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
+                              Rs. {salePrice.toLocaleString("en-PK")}
+                            </td>
+                          )}
+                          {priceMode === "sale_only" && (
+                            <td className="py-2 px-3 text-right font-mono font-bold text-blue-800">
+                              Rs. {Math.round(availStock * salePrice).toLocaleString("en-PK")}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -303,13 +488,41 @@ export const InventoryPdfModal: React.FC<InventoryPdfModalProps> = ({
             {/* Catalog Summary Footer */}
             <div className="mt-6 pt-4 border-t-2 border-slate-300 flex flex-col sm:flex-row justify-between items-center gap-3 text-xs">
               <div className="text-slate-500 text-[11px]">
-                <span>Total Catalog Items: <strong>{products.length} Products</strong></span>
+                <span>Total Items: <strong>{filteredProducts.length} Products</strong></span>
                 <span className="mx-2">&bull;</span>
-                <span>Computer Generated Catalog</span>
+                <span>Total Stock Units: <strong>{summaryTotals.totalUnits.toLocaleString()}</strong></span>
               </div>
-              <div className="font-bold text-slate-900 text-sm">
-                Cumulative Base Valuation: <span className="text-blue-700 font-mono">Rs. {totalCatalogValue.toLocaleString("en-PK")}</span>
-              </div>
+              {priceMode === "stock_by_name" ? (
+                <div className="font-bold text-slate-700 text-xs">
+                  Stock-by-Name Sheet (Rates Hidden)
+                </div>
+              ) : priceMode === "purchase_only" ? (
+                <div className="font-bold text-slate-900 text-sm">
+                  Purchase Stock Value:{" "}
+                  <span className="text-emerald-700 font-mono">
+                    Rs. {summaryTotals.totalCostVal.toLocaleString("en-PK")}
+                  </span>
+                </div>
+              ) : priceMode === "sale_only" ? (
+                <div className="font-bold text-slate-900 text-sm">
+                  Sale Stock Value:{" "}
+                  <span className="text-blue-700 font-mono">
+                    Rs. {summaryTotals.totalSaleVal.toLocaleString("en-PK")}
+                  </span>
+                </div>
+              ) : (
+                <div className="font-bold text-slate-900 text-xs sm:text-sm text-right">
+                  Cost Value:{" "}
+                  <span className="text-emerald-700 font-mono">
+                    Rs. {summaryTotals.totalCostVal.toLocaleString("en-PK")}
+                  </span>
+                  <span className="mx-2 text-slate-400">|</span>
+                  Sale Value:{" "}
+                  <span className="text-blue-700 font-mono">
+                    Rs. {summaryTotals.totalSaleVal.toLocaleString("en-PK")}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>

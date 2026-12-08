@@ -2,7 +2,7 @@ import { jsPDF } from "jspdf";
 import { Capacitor } from "@capacitor/core";
 import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Order, PharmacySettings, Product, PriceListVersion, StockSummaryItem, Quotation, RecoveryRecord } from "../types";
+import { Order, PharmacySettings, Product, PriceListVersion, StockSummaryItem, Quotation, RecoveryRecord, ProductHistoryEntry } from "../types";
 import { DEFAULT_SETTINGS } from "../data/defaultData";
 import { convertRupeesToWords } from "./numberToWords";
 
@@ -1259,17 +1259,55 @@ function renderProfessionalPoTemplate(doc: jsPDF, order: Order, settings: Pharma
   stampInvoicePageNumbers(doc, margin, pageWidth, pageHeight, dtInfo.fullDateTime);
 }
 
+export type InventoryPdfPriceMode = "both" | "purchase_only" | "sale_only" | "stock_by_name";
+
+export interface InventoryPdfOptions {
+  priceMode?: InventoryPdfPriceMode;
+  inStockOnly?: boolean;
+  titleOverride?: string;
+}
+
 /**
  * Generates an authoritative, multi-page professional PDF of the Master Inventory Price List & Stock Catalog
+ * Supports modes:
+ * - "both": Purchase Rate + Sale Rate + Stock (default)
+ * - "purchase_only": Purchase Rate + Stock Cost Value (no Sale Rate)
+ * - "sale_only": Sale Rate + Stock Retail Value (no Purchase Rate)
+ * - "stock_by_name": Stock quantities by Product Name & Category only (no rates/prices)
  */
 export function generateInventoryPriceListPdf(
   products: Product[],
   version?: PriceListVersion | null,
   settings?: PharmacySettings | null,
-  stockSummaries?: StockSummaryItem[]
+  stockSummaries?: StockSummaryItem[],
+  options?: InventoryPdfOptions
 ): jsPDF {
-  const safeProducts = Array.isArray(products) ? products : [];
   const safeSettings = settings || DEFAULT_SETTINGS;
+  const priceMode: InventoryPdfPriceMode = options?.priceMode || "both";
+  const inStockOnly = Boolean(options?.inStockOnly);
+
+  const stockMap = new Map<string, number>();
+  if (stockSummaries && Array.isArray(stockSummaries)) {
+    stockSummaries.forEach((s) => {
+      if (s) {
+        const qty = Number(s.currentStock) || 0;
+        if (s.productId) stockMap.set(s.productId, qty);
+        if (s.productName) stockMap.set(s.productName.toLowerCase().trim(), qty);
+      }
+    });
+  }
+
+  const getProdStock = (prod: Product): number => {
+    const pId = prod.id || "";
+    const pNameNorm = (prod.name || "").toLowerCase().trim();
+    return stockMap.get(pId) ?? stockMap.get(pNameNorm) ?? 0;
+  };
+
+  const baseProducts = Array.isArray(products) ? products : [];
+  const safeProducts = inStockOnly
+    ? baseProducts.filter((p) => getProdStock(p) > 0)
+    : baseProducts;
+
   const safeVersion = version || {
     id: "ver-1",
     versionName: "Price List v1",
@@ -1292,15 +1330,23 @@ export function generateInventoryPriceListPdf(
   const contentWidth = pageWidth - margin * 2; // 190
   const dtInfo = getFormattedDateTime();
 
-  const stockMap = new Map<string, number>();
-  if (stockSummaries && Array.isArray(stockSummaries)) {
-    stockSummaries.forEach((s) => {
-      if (s) {
-        if (s.productId) stockMap.set(s.productId, Number(s.currentStock) || 0);
-        if (s.productName) stockMap.set(s.productName.toLowerCase().trim(), Number(s.currentStock) || 0);
-      }
-    });
-  }
+  const headerTitle =
+    options?.titleOverride ||
+    (priceMode === "stock_by_name"
+      ? inStockOnly
+        ? "CURRENT STOCK BY NAME"
+        : "STOCK SHEET BY NAME"
+      : priceMode === "purchase_only"
+      ? inStockOnly
+        ? "CURRENT STOCK (PURCHASE RATE)"
+        : "INVENTORY (PURCHASE RATE)"
+      : priceMode === "sale_only"
+      ? inStockOnly
+        ? "CURRENT STOCK (SALE RATE)"
+        : "INVENTORY (SALE RATE)"
+      : inStockOnly
+      ? "CURRENT STOCK (PURCHASE & SALE)"
+      : "MASTER INVENTORY PRICE LIST");
 
   const renderHeader = (isFirstPage: boolean) => {
     // Pharmacy Banner Header
@@ -1319,17 +1365,17 @@ export function generateInventoryPriceListPdf(
       doc.text(`${safeSettings.address || "16, Sahiwal Estate, Arif Road, Sahiwal"} • Ph: ${safeSettings.phone || "040-4500933"}`, margin + 5, margin + 13);
       doc.text(`Lic. No: ${safeSettings.licenseNo || "Direct"} • NTN: ${safeSettings.ntn || "Direct"}`, margin + 5, margin + 18);
     } else {
-      doc.text(`Master Inventory Catalog (Continued) • Ph: ${safeSettings.phone || "040-4500933"}`, margin + 5, margin + 10.5);
+      doc.text(`${headerTitle} (Continued) • Ph: ${safeSettings.phone || "040-4500933"}`, margin + 5, margin + 10.5);
     }
 
     // Document Title Banner on right
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(isFirstPage ? 10 : 8);
+    doc.setFontSize(isFirstPage ? 9.5 : 8);
     doc.setTextColor(56, 189, 248); // sky-400
     doc.text(
-      isFirstPage ? "MASTER INVENTORY PRICE LIST" : `Catalog Continued`,
+      isFirstPage ? headerTitle : "Continued",
       pageWidth - margin - 5,
-      margin + (isFirstPage ? 8 : 8),
+      margin + 8,
       { align: "right" }
     );
 
@@ -1337,7 +1383,8 @@ export function generateInventoryPriceListPdf(
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7);
       doc.setTextColor(148, 163, 184);
-      doc.text(`${safeVersion?.versionName || "Catalog v1"} • ${safeProducts.length} Items`, pageWidth - margin - 5, margin + 14, { align: "right" });
+      const scopeLabel = inStockOnly ? "In-Stock Only" : "All Catalog Items";
+      doc.text(`${safeVersion?.versionName || "Catalog v1"} • ${safeProducts.length} Items (${scopeLabel})`, pageWidth - margin - 5, margin + 14, { align: "right" });
       doc.text(`Printed: ${dtInfo.formattedDate} ${dtInfo.formattedTime}`, pageWidth - margin - 5, margin + 19, { align: "right" });
     }
 
@@ -1351,147 +1398,277 @@ export function generateInventoryPriceListPdf(
     doc.setFontSize(7.5);
     doc.setTextColor(255, 255, 255);
 
-    // Columns: #, Code, Product Name, Category, Stock, Purchase Rate (PKR), Sale Rate (PKR)
     doc.text("#", margin + 2, y + 5.5);
     doc.text("CODE", margin + 10, y + 5.5);
-    doc.text("PRODUCT DESCRIPTION", margin + 34, y + 5.5);
-    doc.text("CATEGORY", margin + 96, y + 5.5);
-    doc.text("STOCK", margin + 130, y + 5.5, { align: "right" });
-    doc.text("PURCHASE (PKR)", margin + 160, y + 5.5, { align: "right" });
-    doc.text("SALE (PKR)", margin + contentWidth - 2, y + 5.5, { align: "right" });
+
+    if (priceMode === "stock_by_name") {
+      doc.text("PRODUCT NAME / DESCRIPTION", margin + 32, y + 5.5);
+      doc.text("CATEGORY", margin + 122, y + 5.5);
+      doc.text("STOCK QTY", margin + 165, y + 5.5, { align: "right" });
+      doc.text("STATUS", margin + contentWidth - 2, y + 5.5, { align: "right" });
+    } else if (priceMode === "purchase_only") {
+      doc.text("PRODUCT DESCRIPTION", margin + 34, y + 5.5);
+      doc.text("CATEGORY", margin + 96, y + 5.5);
+      doc.text("STOCK", margin + 130, y + 5.5, { align: "right" });
+      doc.text("PURCHASE (PKR)", margin + 160, y + 5.5, { align: "right" });
+      doc.text("COST VALUE", margin + contentWidth - 2, y + 5.5, { align: "right" });
+    } else if (priceMode === "sale_only") {
+      doc.text("PRODUCT DESCRIPTION", margin + 34, y + 5.5);
+      doc.text("CATEGORY", margin + 96, y + 5.5);
+      doc.text("STOCK", margin + 130, y + 5.5, { align: "right" });
+      doc.text("SALE (PKR)", margin + 160, y + 5.5, { align: "right" });
+      doc.text("SALE VALUE", margin + contentWidth - 2, y + 5.5, { align: "right" });
+    } else {
+      doc.text("PRODUCT DESCRIPTION", margin + 34, y + 5.5);
+      doc.text("CATEGORY", margin + 96, y + 5.5);
+      doc.text("STOCK", margin + 130, y + 5.5, { align: "right" });
+      doc.text("PURCHASE (PKR)", margin + 160, y + 5.5, { align: "right" });
+      doc.text("SALE (PKR)", margin + contentWidth - 2, y + 5.5, { align: "right" });
+    }
 
     return y + 8;
   };
 
   let currentY = renderHeader(true);
+  let totalStockUnits = 0;
+  let totalCostStockValue = 0;
+  let totalSaleStockValue = 0;
+
+  if (safeProducts.length === 0) {
+    doc.setFont("helvetica", "italic");
+    doc.setFontSize(9);
+    doc.setTextColor(100, 116, 139);
+    doc.text("No matching stock items found for the selected filter.", pageWidth / 2, currentY + 14, { align: "center" });
+    currentY += 22;
+  }
 
   safeProducts.forEach((prod, index) => {
-    // Check if new page needed
     if (currentY > pageHeight - 20) {
       doc.addPage();
       currentY = renderHeader(false);
     }
 
-    // Row zebra background
     const isEven = index % 2 === 0;
     if (isEven) {
-      doc.setFillColor(248, 250, 252); // slate-50
+      doc.setFillColor(248, 250, 252);
       doc.rect(margin, currentY, contentWidth, 6.5, "F");
     }
 
-    // Thin bottom line
-    doc.setDrawColor(226, 232, 240); // slate-200
+    doc.setDrawColor(226, 232, 240);
     doc.setLineWidth(0.15);
     doc.line(margin, currentY + 6.5, margin + contentWidth, currentY + 6.5);
 
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7.2);
-    doc.setTextColor(51, 65, 85); // slate-700
-
-    // Item #
+    doc.setTextColor(51, 65, 85);
     doc.text(String(index + 1), margin + 2, currentY + 4.5);
 
-    // Product Code
     doc.setFont("courier", "bold");
     doc.setFontSize(6.8);
     doc.setTextColor(15, 23, 42);
     const codeStr = String(prod.productCode || `PRD-${String(index + 1).padStart(3, "0")}`).trim();
     doc.text(codeStr, margin + 10, currentY + 4.5);
 
-    // Product Name (truncated safely)
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.0);
-    doc.setTextColor(15, 23, 42);
-    const maxNameWidth = 58;
-    const rawName = String(prod.name || "Unnamed Product").trim();
-    const splitNames = doc.splitTextToSize(rawName, maxNameWidth);
-    const truncatedName = splitNames && splitNames.length > 0 ? splitNames[0] : rawName;
-    doc.text(truncatedName, margin + 34, currentY + 4.5);
-
-    // Category (truncated safely)
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.5);
-    doc.setTextColor(100, 116, 139);
-    const rawCat = String(prod.category || "General").trim();
-    const splitCats = doc.splitTextToSize(rawCat, 25);
-    const truncatedCat = splitCats && splitCats.length > 0 ? splitCats[0] : rawCat;
-    doc.text(truncatedCat, margin + 96, currentY + 4.5);
-
-    // Stock
-    const pId = prod.id || "";
-    const pNameNorm = (prod.name || "").toLowerCase().trim();
-    const availStock = stockMap.get(pId) ?? stockMap.get(pNameNorm) ?? 0;
-    doc.setFont("helvetica", availStock > 0 ? "bold" : "normal");
-    doc.setFontSize(7);
-    if (availStock <= 0) {
-      doc.setTextColor(239, 68, 68); // red
-      doc.text("0", margin + 130, currentY + 4.5, { align: "right" });
-    } else {
-      doc.setTextColor(16, 185, 129); // green
-      doc.text(Number(availStock).toLocaleString(), margin + 130, currentY + 4.5, { align: "right" });
-    }
-
-    // Purchase Rate (PKR)
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.2);
-    doc.setTextColor(4, 120, 87); // emerald-700
-    const costPrice = prod.costPrice !== undefined ? prod.costPrice : Math.round(prod.price * 0.78);
-    doc.text(
-      `Rs. ${costPrice.toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
-      margin + 160,
-      currentY + 4.5,
-      { align: "right" }
-    );
-
-    // Sale / Master Rate (PKR)
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.2);
-    doc.setTextColor(15, 23, 42); // slate-900
+    const availStock = getProdStock(prod);
     const pPrice = Number(prod.price) || 0;
-    doc.text(
-      `Rs. ${pPrice.toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
-      margin + contentWidth - 2,
-      currentY + 4.5,
-      { align: "right" }
-    );
+    const costPrice = prod.costPrice !== undefined ? Number(prod.costPrice) : Math.round(pPrice * 0.78);
+    totalStockUnits += availStock;
+    totalCostStockValue += availStock * costPrice;
+    totalSaleStockValue += availStock * pPrice;
+
+    const rawName = String(prod.name || "Unnamed Product").trim();
+    const rawCat = String(prod.category || "General").trim();
+
+    if (priceMode === "stock_by_name") {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.setTextColor(15, 23, 42);
+      const splitNames = doc.splitTextToSize(rawName, 86);
+      doc.text(splitNames?.[0] || rawName, margin + 32, currentY + 4.5);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.8);
+      doc.setTextColor(100, 116, 139);
+      const splitCats = doc.splitTextToSize(rawCat, 30);
+      doc.text(splitCats?.[0] || rawCat, margin + 122, currentY + 4.5);
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      if (availStock <= 0) {
+        doc.setTextColor(239, 68, 68);
+        doc.text("0", margin + 165, currentY + 4.5, { align: "right" });
+      } else {
+        doc.setTextColor(16, 185, 129);
+        doc.text(availStock.toLocaleString(), margin + 165, currentY + 4.5, { align: "right" });
+      }
+
+      const statusLabel = availStock <= 0 ? "Out of Stock" : availStock < 10 ? "Low Stock" : "In Stock";
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(6.5);
+      if (availStock <= 0) {
+        doc.setTextColor(225, 29, 72);
+      } else if (availStock < 10) {
+        doc.setTextColor(217, 119, 6);
+      } else {
+        doc.setTextColor(4, 120, 87);
+      }
+      doc.text(statusLabel, margin + contentWidth - 2, currentY + 4.5, { align: "right" });
+    } else {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.0);
+      doc.setTextColor(15, 23, 42);
+      const splitNames = doc.splitTextToSize(rawName, 58);
+      doc.text(splitNames?.[0] || rawName, margin + 34, currentY + 4.5);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.5);
+      doc.setTextColor(100, 116, 139);
+      const splitCats = doc.splitTextToSize(rawCat, 25);
+      doc.text(splitCats?.[0] || rawCat, margin + 96, currentY + 4.5);
+
+      doc.setFont("helvetica", availStock > 0 ? "bold" : "normal");
+      doc.setFontSize(7);
+      if (availStock <= 0) {
+        doc.setTextColor(239, 68, 68);
+        doc.text("0", margin + 130, currentY + 4.5, { align: "right" });
+      } else {
+        doc.setTextColor(16, 185, 129);
+        doc.text(availStock.toLocaleString(), margin + 130, currentY + 4.5, { align: "right" });
+      }
+
+      if (priceMode === "purchase_only") {
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(7.2);
+        doc.setTextColor(4, 120, 87);
+        doc.text(
+          `Rs. ${costPrice.toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
+          margin + 160,
+          currentY + 4.5,
+          { align: "right" }
+        );
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `Rs. ${Math.round(availStock * costPrice).toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
+          margin + contentWidth - 2,
+          currentY + 4.5,
+          { align: "right" }
+        );
+      } else if (priceMode === "sale_only") {
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(7.2);
+        doc.setTextColor(30, 64, 175);
+        doc.text(
+          `Rs. ${pPrice.toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
+          margin + 160,
+          currentY + 4.5,
+          { align: "right" }
+        );
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `Rs. ${Math.round(availStock * pPrice).toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
+          margin + contentWidth - 2,
+          currentY + 4.5,
+          { align: "right" }
+        );
+      } else {
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(7.2);
+        doc.setTextColor(4, 120, 87);
+        doc.text(
+          `Rs. ${costPrice.toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
+          margin + 160,
+          currentY + 4.5,
+          { align: "right" }
+        );
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `Rs. ${pPrice.toLocaleString("en-PK", { minimumFractionDigits: 0 })}`,
+          margin + contentWidth - 2,
+          currentY + 4.5,
+          { align: "right" }
+        );
+      }
+    }
 
     currentY += 6.5;
   });
 
-  // Final summary box on last page if space allows, else on bottom
   if (currentY > pageHeight - 25) {
     doc.addPage();
     currentY = renderHeader(false);
   }
 
   currentY += 4;
-  doc.setFillColor(241, 245, 249); // slate-100
-  doc.rect(margin, currentY, contentWidth, 12, "F");
+  doc.setFillColor(241, 245, 249);
+  doc.rect(margin, currentY, contentWidth, 13, "F");
   doc.setDrawColor(203, 213, 225);
-  doc.rect(margin, currentY, contentWidth, 12, "S");
+  doc.rect(margin, currentY, contentWidth, 13, "S");
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(7.5);
   doc.setTextColor(30, 41, 59);
-  doc.text(`TOTAL CATALOG PRODUCTS: ${safeProducts.length} Items`, margin + 5, currentY + 5);
-  const totalCatalogPrice = safeProducts.reduce((s, p) => s + (Number(p.price) || 0), 0);
   doc.text(
-    `CUMULATIVE BASELINE VALUATION: Rs. ${totalCatalogPrice.toLocaleString("en-PK")}`,
-    margin + contentWidth - 5,
-    currentY + 5,
-    { align: "right" }
-  );
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text(
-    "All rates quoted in Pakistani Rupees (PKR). Subject to change in revised price list editions.",
+    `TOTAL ITEMS: ${safeProducts.length} Products   •   TOTAL STOCK UNITS: ${totalStockUnits.toLocaleString()}`,
     margin + 5,
-    currentY + 9.5
+    currentY + 5.2
   );
 
-  // Accurate Two-Pass Page Numbering across all pages
+  if (priceMode === "stock_by_name") {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      "Stock-by-Name sheet generated without pricing columns.",
+      margin + 5,
+      currentY + 10
+    );
+  } else if (priceMode === "purchase_only") {
+    doc.text(
+      `TOTAL PURCHASE STOCK VALUE: Rs. ${Math.round(totalCostStockValue).toLocaleString("en-PK")}`,
+      margin + contentWidth - 5,
+      currentY + 5.2,
+      { align: "right" }
+    );
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      "Calculated at purchase cost rates in Pakistani Rupees (PKR).",
+      margin + 5,
+      currentY + 10
+    );
+  } else if (priceMode === "sale_only") {
+    doc.text(
+      `TOTAL SALE STOCK VALUE: Rs. ${Math.round(totalSaleStockValue).toLocaleString("en-PK")}`,
+      margin + contentWidth - 5,
+      currentY + 5.2,
+      { align: "right" }
+    );
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      "Calculated at retail sale rates in Pakistani Rupees (PKR).",
+      margin + 5,
+      currentY + 10
+    );
+  } else {
+    doc.text(
+      `COST VALUE: Rs. ${Math.round(totalCostStockValue).toLocaleString("en-PK")}   |   SALE VALUE: Rs. ${Math.round(totalSaleStockValue).toLocaleString("en-PK")}`,
+      margin + contentWidth - 5,
+      currentY + 5.2,
+      { align: "right" }
+    );
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      "All rates quoted in Pakistani Rupees (PKR). Subject to change in revised price list editions.",
+      margin + 5,
+      currentY + 10
+    );
+  }
+
   const totalDocPages = doc.internal.pages.length - 1;
   for (let pNum = 1; pNum <= totalDocPages; pNum++) {
     doc.setPage(pNum);
@@ -1499,7 +1676,158 @@ export function generateInventoryPriceListPdf(
     doc.setFontSize(6.5);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      `Page ${pNum} of ${totalDocPages} • AK Pharmacy Master Inventory Catalog • Generated: ${dtInfo.fullDateTime}`,
+      `Page ${pNum} of ${totalDocPages} • ${safeSettings.pharmacyName || "PharmaFlow"} • Generated: ${dtInfo.fullDateTime}`,
+      pageWidth / 2,
+      pageHeight - 6,
+      { align: "center" }
+    );
+  }
+
+  return doc;
+}
+
+/**
+ * Generates an authoritative Product Movement History & Stock Ledger PDF
+ */
+export function generateProductHistoryPdf(
+  product: Product,
+  history: ProductHistoryEntry[],
+  stockStats: {
+    availableStock: number;
+    totalPurchased: number;
+    totalSold: number;
+    status?: string;
+  },
+  settings?: PharmacySettings | null
+): jsPDF {
+  const safeSettings = settings || DEFAULT_SETTINGS;
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 10;
+  const contentWidth = pageWidth - margin * 2;
+  const dtInfo = getFormattedDateTime();
+
+  const renderHeader = (isFirst: boolean) => {
+    doc.setFillColor(15, 23, 42);
+    doc.rect(margin, margin, contentWidth, isFirst ? 26 : 14, "F");
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(isFirst ? 13 : 10);
+    doc.text(safeSettings.pharmacyName || "PharmaFlow", margin + 5, margin + (isFirst ? 7 : 6));
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.setTextColor(203, 213, 225);
+    if (isFirst) {
+      doc.text(
+        `Product: ${product.name} (${product.productCode || "N/A"}) • Category: ${product.category || "General"}`,
+        margin + 5,
+        margin + 13.5
+      );
+      doc.text(
+        `Available: ${stockStats.availableStock} • Purchased: +${stockStats.totalPurchased} • Sold: -${stockStats.totalSold}`,
+        margin + 5,
+        margin + 19.5
+      );
+    } else {
+      doc.text(`${product.name} — Movement History (Continued)`, margin + 5, margin + 10.5);
+    }
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(isFirst ? 9.5 : 8);
+    doc.setTextColor(56, 189, 248);
+    doc.text("PRODUCT STOCK HISTORY", pageWidth - margin - 5, margin + 8, { align: "right" });
+
+    if (isFirst) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7);
+      doc.setTextColor(148, 163, 184);
+      doc.text(`${history.length} Transactions`, pageWidth - margin - 5, margin + 14, { align: "right" });
+      doc.text(`Printed: ${dtInfo.formattedDate} ${dtInfo.formattedTime}`, pageWidth - margin - 5, margin + 19.5, { align: "right" });
+    }
+
+    const y = margin + (isFirst ? 30 : 17);
+    doc.setFillColor(30, 41, 59);
+    doc.rect(margin, y, contentWidth, 8, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7);
+    doc.setTextColor(255, 255, 255);
+
+    doc.text("DATE", margin + 2, y + 5.5);
+    doc.text("TYPE", margin + 24, y + 5.5);
+    doc.text("DOC #", margin + 52, y + 5.5);
+    doc.text("PARTY / SOURCE", margin + 80, y + 5.5);
+    doc.text("QTY", margin + 134, y + 5.5, { align: "right" });
+    doc.text("BAL", margin + 148, y + 5.5, { align: "right" });
+    doc.text("RATE", margin + 168, y + 5.5, { align: "right" });
+    doc.text("AMOUNT", margin + contentWidth - 2, y + 5.5, { align: "right" });
+
+    return y + 8;
+  };
+
+  let currentY = renderHeader(true);
+
+  if (history.length === 0) {
+    doc.setFont("helvetica", "italic");
+    doc.setFontSize(9);
+    doc.setTextColor(100, 116, 139);
+    doc.text("No product movement history recorded.", pageWidth / 2, currentY + 14, { align: "center" });
+  } else {
+    history.forEach((h, idx) => {
+      if (currentY > pageHeight - 18) {
+        doc.addPage();
+        currentY = renderHeader(false);
+      }
+
+      if (idx % 2 === 0) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(margin, currentY, contentWidth, 6.5, "F");
+      }
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.15);
+      doc.line(margin, currentY + 6.5, margin + contentWidth, currentY + 6.5);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7);
+      doc.setTextColor(51, 65, 85);
+      doc.text(String(h.date || ""), margin + 2, currentY + 4.5);
+      doc.text(String(h.type || ""), margin + 24, currentY + 4.5);
+
+      doc.setFont("courier", "bold");
+      doc.setTextColor(15, 23, 42);
+      doc.text(String(h.referenceNumber || ""), margin + 52, currentY + 4.5);
+
+      doc.setFont("helvetica", "normal");
+      const party = doc.splitTextToSize(String(h.partyName || "Direct"), 42);
+      doc.text(party?.[0] || "Direct", margin + 80, currentY + 4.5);
+
+      const isPos = h.quantityChange > 0;
+      doc.setFont("helvetica", "bold");
+      doc.setTextColor(isPos ? 4 : 225, isPos ? 120 : 29, isPos ? 87 : 72);
+      doc.text(isPos ? `+${h.quantityChange}` : `${h.quantityChange}`, margin + 134, currentY + 4.5, { align: "right" });
+
+      doc.setTextColor(15, 23, 42);
+      doc.text(h.runningStock !== undefined ? String(h.runningStock) : "-", margin + 148, currentY + 4.5, { align: "right" });
+
+      doc.setFont("helvetica", "normal");
+      doc.text(`Rs. ${Number(h.rate || 0).toLocaleString("en-PK")}`, margin + 168, currentY + 4.5, { align: "right" });
+      doc.setFont("helvetica", "bold");
+      doc.text(`Rs. ${Number(h.amount || 0).toLocaleString("en-PK")}`, margin + contentWidth - 2, currentY + 4.5, { align: "right" });
+
+      currentY += 6.5;
+    });
+  }
+
+  const totalPages = doc.internal.pages.length - 1;
+  for (let pNum = 1; pNum <= totalPages; pNum++) {
+    doc.setPage(pNum);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.setTextColor(148, 163, 184);
+    doc.text(
+      `Page ${pNum} of ${totalPages} • ${product.name} Stock History • ${dtInfo.fullDateTime}`,
       pageWidth / 2,
       pageHeight - 6,
       { align: "center" }

@@ -2,6 +2,7 @@ import React, { useState, useMemo } from "react";
 import { useApp } from "../context/AppContext";
 import { ReportTimeframe } from "../types";
 import { downloadTextFileSafely } from "../utils/pdfGenerator";
+import { InventoryPdfModal } from "./InventoryPdfModal";
 import {
   BarChart3,
   TrendingUp,
@@ -70,6 +71,8 @@ export const ReportsView: React.FC = () => {
     expenses,
     stockAdjustments,
     currentProducts,
+    priceListVersions,
+    activeVersionId,
     setActiveNavTab,
     getStockSummaries,
     settings,
@@ -97,6 +100,7 @@ export const ReportsView: React.FC = () => {
 
   const [stockSearchQuery, setStockSearchQuery] = useState<string>("");
   const [selectedStockCategory, setSelectedStockCategory] = useState<string>("all");
+  const [showStockPdfModal, setShowStockPdfModal] = useState<boolean>(false);
 
   const [activeChartType, setActiveChartType] = useState<"profit" | "financial" | "units">("profit");
   const [highSellingMetric, setHighSellingMetric] = useState<"units" | "revenue">("units");
@@ -1926,6 +1930,16 @@ export const ReportsView: React.FC = () => {
                 </select>
 
                 <button
+                  type="button"
+                  onClick={() => setShowStockPdfModal(true)}
+                  className="flex items-center gap-1 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-lg transition-colors cursor-pointer"
+                  title="Download Stock PDF (Purchase Rate, Sale Rate, or Stock by Name)"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Stock PDF</span>
+                </button>
+
+                <button
                   onClick={handleExportStockCsv}
                   className="flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg transition-colors cursor-pointer"
                   title="Export stock inventory to CSV"
@@ -2041,6 +2055,17 @@ export const ReportsView: React.FC = () => {
           </div>
         )}
       </div>
+
+      <InventoryPdfModal
+        isOpen={showStockPdfModal}
+        onClose={() => setShowStockPdfModal(false)}
+        products={currentProducts}
+        version={priceListVersions.find((v) => v.id === activeVersionId) || priceListVersions[0]}
+        settings={settings}
+        stockSummaries={allStockSummaries}
+        initialPriceMode="both"
+        initialInStockOnly={true}
+      />
     </div>
   );
 };

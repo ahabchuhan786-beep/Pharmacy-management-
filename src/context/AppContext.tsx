@@ -2769,28 +2769,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
     const targetId = matchedMaster?.id || productIdOrName;
     const targetNorm = normalizeStockKey(matchedMaster?.name || productIdOrName);
-    const history: ProductHistoryEntry[] = [];
+
+    type TimedHistoryEntry = ProductHistoryEntry & {
+      _sortDate: number;
+      _createdMs: number;
+      _priority: number;
+    };
+
+    const parseDateMs = (d?: string) => {
+      if (!d) return 0;
+      const t = new Date(d).getTime();
+      return Number.isFinite(t) ? t : 0;
+    };
+
+    const entries: TimedHistoryEntry[] = [];
 
     // 1. Inward Purchases
     purchases.forEach((pur) => {
-      pur.items.forEach((item) => {
+      (pur.items || []).forEach((item) => {
         if (isSameStockItem(targetId, targetNorm, item.productId, item.productName)) {
           const qty = Number(item.quantity) || 0;
           const bon = Number(item.bon) || 0;
           const totalUnits = qty + bon;
-          history.push({
+          entries.push({
             id: `hist-pur-${pur.id}-${item.id}`,
             date: pur.purchaseDate,
             type: "Purchase",
             referenceNumber: pur.purchaseNumber,
-            partyName: pur.supplierName,
+            partyName: pur.supplierName || "Supplier",
             quantityChange: totalUnits,
             quantity: totalUnits,
             rate: Number(item.costRate) || 0,
             amount: Number(item.amount) || 0,
             batch: item.batch,
             exp: item.exp,
-            notes: bon > 0 ? `Includes +${bon} Bonus Units` : `Invoice #${pur.supplierInvoiceNo || ""}`.trim(),
+            notes: bon > 0 ? `Includes +${bon} Bonus Units` : pur.supplierInvoiceNo ? `Invoice #${pur.supplierInvoiceNo}` : undefined,
+            _sortDate: parseDateMs(pur.purchaseDate),
+            _createdMs: parseDateMs(pur.createdAt || pur.purchaseDate),
+            _priority: 1,
           });
         }
       });
@@ -2798,21 +2814,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // 2. Outward Sales Orders
     orders.forEach((ord) => {
-      ord.items.forEach((item) => {
+      (ord.items || []).forEach((item) => {
         if (isSameStockItem(targetId, targetNorm, item.productId, item.productName)) {
           const qty = Number(item.quantity) || 0;
-          history.push({
+          const bon = Number(item.bon) || 0;
+          const totalUnits = qty + bon;
+          entries.push({
             id: `hist-ord-${ord.id}-${item.id}`,
             date: ord.orderDate,
             type: "Sale",
             referenceNumber: ord.orderNumber,
-            partyName: ord.customerName,
-            quantityChange: -qty,
-            quantity: qty,
+            partyName: ord.customerName || "Walk-in Customer",
+            quantityChange: -totalUnits,
+            quantity: totalUnits,
             rate: Number(item.rate) || 0,
             amount: Number(item.amount) || 0,
             batch: item.batch,
             exp: item.exp,
+            notes: bon > 0 ? `Includes ${bon} Bonus Units` : undefined,
+            _sortDate: parseDateMs(ord.orderDate),
+            _createdMs: parseDateMs(ord.createdAt || ord.orderDate),
+            _priority: 3,
           });
         }
       });
@@ -2820,23 +2842,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // 3. Returns (Customer Return = +Stock; Supplier Return = -Stock)
     returns.forEach((ret) => {
-      ret.items.forEach((item) => {
+      (ret.items || []).forEach((item) => {
         if (isSameStockItem(targetId, targetNorm, item.productId, item.productName)) {
           const qty = Number(item.quantity) || 0;
           const isSaleReturn = ret.returnType === "Sale Return";
-          history.push({
+          const restockable = !isSaleReturn || item.condition === "Restockable";
+          const delta = isSaleReturn ? (restockable ? qty : 0) : -qty;
+          entries.push({
             id: `hist-ret-${ret.id}-${item.id}`,
             date: ret.returnDate,
             type: isSaleReturn ? "Sale Return" : "Purchase Return",
             referenceNumber: ret.returnNumber,
-            partyName: ret.partyName,
-            quantityChange: isSaleReturn ? qty : -qty,
+            partyName: ret.partyName || "Party",
+            quantityChange: delta,
             quantity: qty,
             rate: Number(item.unitRate) || 0,
             amount: Number(item.amount) || 0,
             reason: item.reason,
             batch: item.batch,
-            notes: ret.actionTaken,
+            notes: isSaleReturn && !restockable ? `${ret.actionTaken} (${item.condition})` : ret.actionTaken,
+            _sortDate: parseDateMs(ret.returnDate),
+            _createdMs: parseDateMs(ret.createdAt || ret.returnDate),
+            _priority: 2,
           });
         }
       });
@@ -2847,7 +2874,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (isSameStockItem(targetId, targetNorm, adj.productId, adj.productName)) {
         const qty = Number(adj.quantity) || 0;
         const isIncrease = adj.type === "Increase";
-        history.push({
+        entries.push({
           id: `hist-adj-${adj.id}`,
           date: adj.date,
           type: "Stock Adjustment",
@@ -2861,14 +2888,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           exp: adj.exp,
           reason: typeof adj.reason === "string" ? adj.reason : undefined,
           notes: `${adj.type}: ${adj.previousStock} -> ${adj.newStock}`,
+          _sortDate: parseDateMs(adj.date),
+          _createdMs: parseDateMs(adj.createdAt || adj.date),
+          _priority: isIncrease ? 1 : 4,
         });
       }
     });
 
-    // Sort descending by date
-    history.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    // Sort chronologically ascending first to compute accurate runningStock balance
+    entries.sort((a, b) => {
+      if (a._sortDate !== b._sortDate) return a._sortDate - b._sortDate;
+      if (a._createdMs !== b._createdMs) return a._createdMs - b._createdMs;
+      return a._priority - b._priority;
+    });
 
-    return history;
+    let running = 0;
+    const withRunning: ProductHistoryEntry[] = entries.map(({ _sortDate, _createdMs, _priority, ...entry }) => {
+      running = Math.max(0, running + entry.quantityChange);
+      return {
+        ...entry,
+        runningStock: running,
+      };
+    });
+
+    // Return newest-first for ledger display
+    return withRunning.reverse();
   };
 
   // Stock Summary & Inventory Health calculation (includes catalog + any purchased/adjusted items)
