@@ -47,6 +47,30 @@ export const DEFAULT_SETTINGS: PharmacySettings = {
 
 export const INITIAL_PRODUCTS_V1: Product[] = [
   {
+    "name": "BP  cuff with bladder",
+    "category": "General Supplies",
+    "price": 300,
+    "costPrice": 270,
+    "productCode": "PRD-112",
+    "id": "prod-1796724498885-5ur3",
+    "normalizedName": "bp  cuff with bladder",
+    "sourcePriceListVersion": "Price List v1",
+    "createdAt": "2026-12-08T10:08:18.885Z",
+    "updatedAt": "2026-12-08T10:08:18.885Z"
+  },
+  {
+    "name": "BP bladder",
+    "category": "General Supplies",
+    "price": 350,
+    "costPrice": 300,
+    "productCode": "PRD-111",
+    "id": "prod-1796724373588-ipeo",
+    "normalizedName": "bp bladder",
+    "sourcePriceListVersion": "Price List v1",
+    "createdAt": "2026-12-08T10:06:13.588Z",
+    "updatedAt": "2026-12-08T10:06:13.588Z"
+  },
+  {
     "name": "Certeza Nebulizer 605",
     "category": "General Supplies",
     "price": 3850,
@@ -85,14 +109,14 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
   {
     "name": "NS Medisol 100ml",
     "category": "General Supplies",
-    "price": 65,
+    "price": 70,
     "costPrice": 50,
     "productCode": "PRD-107",
     "id": "prod-1795803484145-mq4g",
     "normalizedName": "ns medisol 100ml",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-11-27T18:18:04.145Z",
-    "updatedAt": "2026-11-27T18:18:04.145Z"
+    "updatedAt": "2026-12-08T11:12:06.427Z"
   },
   {
     "name": "Hearing Aid wire",
@@ -361,14 +385,14 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
   {
     "name": "Chair black Folding",
     "category": "General Supplies",
-    "price": 2000,
+    "price": 2850,
     "costPrice": 2700,
     "productCode": "PRD-084",
     "id": "prod-1795529275762-auv9",
     "normalizedName": "chair black folding",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-11-24T14:07:55.763Z",
-    "updatedAt": "2026-12-06T16:04:48.719Z"
+    "updatedAt": "2026-12-08T06:04:20.205Z"
   },
   {
     "name": "Surgee Tulle",
@@ -577,14 +601,14 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
   {
     "name": "Urine bag shifa",
     "category": "General Supplies",
-    "price": 80,
+    "price": 170,
     "id": "prod-1790278476515-cl5u",
     "normalizedName": "urine bag shifa",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-09-24T19:34:36.515Z",
-    "updatedAt": "2026-09-24T19:34:36.515Z",
+    "updatedAt": "2026-12-08T06:20:37.845Z",
     "productCode": "PRD-014",
-    "costPrice": 62
+    "costPrice": 150
   },
   {
     "name": "Urine bag yms",
@@ -673,12 +697,12 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
   {
     "name": "Bp cuff digital",
     "category": "General Supplies",
-    "price": 600,
+    "price": 560,
     "id": "prod-1790278207332-ych8",
     "normalizedName": "bp cuff digital",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-09-24T19:30:07.332Z",
-    "updatedAt": "2026-09-24T19:30:07.332Z",
+    "updatedAt": "2026-12-08T10:12:52.478Z",
     "productCode": "PRD-022",
     "costPrice": 468
   },
@@ -745,12 +769,12 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
   {
     "name": "Scissors",
     "category": "General Supplies",
-    "price": 40,
+    "price": 80,
     "id": "prod-1790277873748-7j21",
     "normalizedName": "scissors",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-09-24T19:24:33.748Z",
-    "updatedAt": "2026-09-24T19:24:33.748Z",
+    "updatedAt": "2026-12-08T06:09:52.606Z",
     "productCode": "PRD-028",
     "costPrice": 31
   },
@@ -1419,11 +1443,11 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "name": "Surfe Tulles",
     "normalizedName": "surfe tulles",
     "category": "Dressing & Wound Care",
-    "price": 170,
+    "price": 195,
     "productCode": "TUL-001",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-08-01T08:00:00.000Z",
-    "updatedAt": "2026-08-01T08:00:00.000Z",
+    "updatedAt": "2026-12-08T10:50:00.607Z",
     "costPrice": 133
   },
   {
@@ -1455,11 +1479,11 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "name": "Syringe 3cc Clinic",
     "normalizedName": "syringe 3cc clinic",
     "category": "Syringes & Needles",
-    "price": 635,
+    "price": 640,
     "productCode": "SYR-003",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-08-01T08:00:00.000Z",
-    "updatedAt": "2026-10-10T07:59:27.336Z",
+    "updatedAt": "2026-12-08T06:11:35.324Z",
     "costPrice": 570
   },
   {
@@ -1527,11 +1551,11 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "name": "Butterfly Needle 22/24",
     "normalizedName": "butterfly needle 22/24",
     "category": "Syringes & Needles",
-    "price": 18,
+    "price": 16,
     "productCode": "BTF-022",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-08-01T08:00:00.000Z",
-    "updatedAt": "2026-11-19T18:43:49.150Z",
+    "updatedAt": "2026-12-08T06:03:31.887Z",
     "costPrice": 11
   },
   {
@@ -1599,11 +1623,11 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "name": "Oncall Extra (Strip)",
     "normalizedName": "oncall extra (strip)",
     "category": "Diagnostic Strips",
-    "price": 1480,
+    "price": 1490,
     "productCode": "ONC-EXT",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-08-01T08:00:00.000Z",
-    "updatedAt": "2026-08-01T08:00:00.000Z",
+    "updatedAt": "2026-12-08T10:59:43.111Z",
     "costPrice": 1154
   },
   {
@@ -1611,11 +1635,11 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "name": "Medisign (Strip)",
     "normalizedName": "medisign (strip)",
     "category": "Diagnostic Strips",
-    "price": 1500,
+    "price": 1650,
     "productCode": "MED-001",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-08-01T08:00:00.000Z",
-    "updatedAt": "2026-12-06T16:04:48.719Z",
+    "updatedAt": "2026-12-08T06:08:16.326Z",
     "costPrice": 1570
   },
   {
@@ -1651,7 +1675,7 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "productCode": "MSK-050",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-08-01T08:00:00.000Z",
-    "updatedAt": "2026-11-14T12:16:49.753Z",
+    "updatedAt": "2026-12-08T06:06:09.128Z",
     "costPrice": 182
   },
   {
@@ -1727,18 +1751,6 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "costPrice": 140
   },
   {
-    "id": "prod-v1-31",
-    "name": "Surgical Gloves 7.5",
-    "normalizedName": "surgical gloves 7.5",
-    "category": "Surgical Disposables",
-    "price": 1400,
-    "productCode": "GLV-075",
-    "sourcePriceListVersion": "Price List v1",
-    "createdAt": "2026-08-01T08:00:00.000Z",
-    "updatedAt": "2026-08-01T08:00:00.000Z",
-    "costPrice": 1092
-  },
-  {
     "id": "prod-v1-32",
     "name": "Certeza heating pads 220",
     "normalizedName": "certeza heating pads 220",
@@ -1760,7 +1772,7 @@ export const INITIAL_PRICE_LIST_VERSION: PriceListVersion = {
   "effectiveDate": "2026-08-01",
   "isCurrent": true,
   "sourceFileName": "AK_Pharmacy_Master_PriceList_2026.pdf",
-  "itemCount": 142,
+  "itemCount": 143,
   "notes": "Master baseline inventory list extracted from AK Pharmacy catalog."
 },
   products: INITIAL_PRODUCTS_V1,
@@ -3317,7 +3329,37 @@ export const INITIAL_ORDERS: Order[] = [
   }
 ];
 
-export const INITIAL_RETURNS: ReturnRecord[] = [];
+export const INITIAL_RETURNS: ReturnRecord[] = [
+  {
+    "id": "ret-1796580557547",
+    "returnNumber": "RET-2026-0001",
+    "returnType": "Purchase Return",
+    "referenceNumber": "PUR-2026-0005 (BILL-8718)",
+    "partyName": "Bismillah Distribution",
+    "partyContact": "+923431909040",
+    "returnDate": "2026-12-06",
+    "items": [
+      {
+        "id": "ritm-1796580554151-ft1c",
+        "productId": "prod-1790278368928-r87c",
+        "productName": "U check nebulizer",
+        "batch": "",
+        "quantity": 1,
+        "unitRate": 3200,
+        "amount": 3200,
+        "reason": "Damaged / Broken",
+        "condition": "Returned to Supplier"
+      }
+    ],
+    "totalAmount": 3200,
+    "status": "Approved",
+    "actionTaken": "Credit Note / Ledger Adjustment",
+    "notes": "Full purchase return against PUR-2026-0005 / Supplier Inv: BILL-8718 (2026-12-06).",
+    "handledBy": "Husnain",
+    "createdAt": "2026-12-06T18:09:17.547Z",
+    "updatedAt": "2026-12-06T18:09:17.547Z"
+  }
+];
 
 export const INITIAL_EXPENSES: Expense[] = [
   {
@@ -4776,6 +4818,28 @@ export const INITIAL_QUOTATIONS: Quotation[] = [
 export const INITIAL_STOCK_ADJUSTMENTS: StockAdjustment[] = [];
 
 export const INITIAL_RECOVERIES: RecoveryRecord[] = [
+  {
+    "id": "rcv-1796582625940-2883",
+    "receiptNumber": "RCV-2026-0028",
+    "recoveryDate": "2026-12-06",
+    "recoveryTime": "11:43 PM",
+    "customerId": "cust-1795086620988",
+    "customerName": "Nafess Pharmacy",
+    "customerCode": "CUST-001",
+    "customerPhone": "",
+    "customerAddress": "",
+    "customerCity": "Sahiwal",
+    "previousDue": 26500,
+    "recoveredAmount": 1500,
+    "discountOrAdjustment": 0,
+    "remainingDue": 25000,
+    "paymentMethod": "Cash",
+    "collectedBy": "Husnain",
+    "amountInWords": "Rupee One Thousand Five Hundred",
+    "createdAt": "2026-12-06T18:43:45.940Z",
+    "updatedAt": "2026-12-06T18:43:45.943Z",
+    "appliedOrderDeductions": []
+  },
   {
     "id": "rcv-1796573134590-d8df",
     "receiptNumber": "RCV-2026-0027",

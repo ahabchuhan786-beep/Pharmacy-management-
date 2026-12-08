@@ -241,6 +241,7 @@ const QUOTATIONS_KEY = "ak_pharmacy_quotations_v1";
 const STOCK_ADJUSTMENTS_KEY = "ak_pharmacy_stock_adjustments_v1";
 const RECOVERIES_KEY = "ak_pharmacy_recoveries_v1";
 const DB_INITIALIZED_KEY = "ak_pharmacy_db_initialized_v2";
+const DATA_SNAPSHOT_KEY = "ak_pharmacy_snapshot_2026_12_08_1616";
 
 const normalizeStockKey = (val?: string): string =>
   (val || "")
@@ -257,7 +258,46 @@ const safeSetStorage = (key: string, value: string): void => {
   }
 };
 
+const syncBundledSnapshotIfNeeded = (): void => {
+  try {
+    if (localStorage.getItem(DATA_SNAPSHOT_KEY) === "applied") return;
+
+    let mergedSettings: PharmacySettings = { ...DEFAULT_SETTINGS };
+    try {
+      const prevRaw = localStorage.getItem(SETTINGS_KEY);
+      if (prevRaw) {
+        const prev = JSON.parse(prevRaw);
+        if (prev?.logoUrl && !mergedSettings.logoUrl) mergedSettings.logoUrl = prev.logoUrl;
+        if (prev?.signatureUrl && !mergedSettings.signatureUrl) mergedSettings.signatureUrl = prev.signatureUrl;
+      }
+    } catch {
+      // ignore
+    }
+
+    safeSetStorage(SETTINGS_KEY, JSON.stringify(mergedSettings));
+    safeSetStorage(VERSIONS_KEY, JSON.stringify([INITIAL_PRICE_LIST_VERSION]));
+    safeSetStorage(ACTIVE_VERSION_KEY, INITIAL_PRICE_LIST_VERSION.id);
+    safeSetStorage(ORDERS_KEY, JSON.stringify(INITIAL_ORDERS));
+    safeSetStorage(PURCHASES_KEY, JSON.stringify(INITIAL_PURCHASES));
+    safeSetStorage(RETURNS_KEY, JSON.stringify(INITIAL_RETURNS));
+    safeSetStorage(CUSTOMERS_KEY, JSON.stringify(INITIAL_CUSTOMERS));
+    safeSetStorage(EXPENSES_KEY, JSON.stringify(INITIAL_EXPENSES));
+    safeSetStorage(INVESTORS_KEY, JSON.stringify(INITIAL_INVESTORS));
+    safeSetStorage(DISTRIBUTIONS_KEY, JSON.stringify(INITIAL_DISTRIBUTIONS));
+    safeSetStorage(QUOTATIONS_KEY, JSON.stringify(INITIAL_QUOTATIONS));
+    safeSetStorage(STOCK_ADJUSTMENTS_KEY, JSON.stringify(INITIAL_STOCK_ADJUSTMENTS));
+    safeSetStorage(RECOVERIES_KEY, JSON.stringify(INITIAL_RECOVERIES));
+    safeSetStorage(DB_INITIALIZED_KEY, "true");
+    safeSetStorage(DATA_SNAPSHOT_KEY, "applied");
+  } catch (err) {
+    console.warn("Bundled data snapshot sync skipped:", err);
+  }
+};
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Ensure latest bundled data snapshot is synced once on startup before reading state
+  syncBundledSnapshotIfNeeded();
+
   // Navigation
   const [activeNavTab, setActiveNavTab] = useState<string>("new-order");
   const [selectedPreviewOrder, setSelectedPreviewOrder] = useState<Order | null>(null);
