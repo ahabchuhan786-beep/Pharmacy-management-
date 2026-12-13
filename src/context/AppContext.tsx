@@ -21,6 +21,10 @@ import {
   ProductHistoryEntry,
   RecoveryRecord,
   RecoveryOrderDeduction,
+  DistributionAccount,
+  AccountBusinessType,
+  NewAccountTemplateMode,
+  AccountSummaryStats,
 } from "../types";
 import { generateNextProductCode, sanitizeProductsWithCodes } from "../utils/productCodeGenerator";
 import {
@@ -223,6 +227,29 @@ interface AppContextType {
   setSelectedPreviewOrder: (order: Order | null) => void;
   activeNavTab: string;
   setActiveNavTab: (tab: string) => void;
+
+  // Multi-Account / Multi-Distribution Workspaces
+  accounts: DistributionAccount[];
+  activeAccountId: string;
+  activeAccount: DistributionAccount;
+  switchAccount: (accountId: string) => void;
+  createAccount: (payload: {
+    name: string;
+    businessType: AccountBusinessType;
+    city?: string;
+    phone?: string;
+    address?: string;
+    salesman?: string;
+    notes?: string;
+    colorTag?: DistributionAccount["colorTag"];
+    templateMode: NewAccountTemplateMode;
+    importJsonData?: string;
+  }) => { success: boolean; account?: DistributionAccount; error?: string };
+  updateAccount: (accountId: string, updates: Partial<DistributionAccount>) => void;
+  deleteAccount: (accountId: string) => { success: boolean; error?: string };
+  getAccountSummaryStats: (accountId: string) => AccountSummaryStats;
+  exportAccountBackupJson: (accountId: string) => string;
+  importBackupIntoAccount: (accountId: string, jsonStr: string) => { success: boolean; error?: string };
 }
 
 const AppContext = createContext<AppContextType | null>(null);
@@ -241,7 +268,32 @@ const QUOTATIONS_KEY = "ak_pharmacy_quotations_v1";
 const STOCK_ADJUSTMENTS_KEY = "ak_pharmacy_stock_adjustments_v1";
 const RECOVERIES_KEY = "ak_pharmacy_recoveries_v1";
 const DB_INITIALIZED_KEY = "ak_pharmacy_db_initialized_v2";
-const DATA_SNAPSHOT_KEY = "ak_pharmacy_snapshot_2026_12_08_1616";
+const DATA_SNAPSHOT_KEY = "ak_pharmacy_snapshot_2026_12_12_1643";
+const ACCOUNTS_LIST_KEY = "ak_pharmacy_accounts_v1";
+const ACTIVE_ACCOUNT_ID_KEY = "ak_pharmacy_active_account_id_v1";
+export const DEFAULT_ACCOUNT_ID = "acc-default";
+
+const getAccountStorageKey = (baseKey: string, accountId: string): string => {
+  if (!accountId || accountId === DEFAULT_ACCOUNT_ID) return baseKey;
+  return `${baseKey}__${accountId}`;
+};
+
+const ACCOUNT_DATA_KEYS = [
+  SETTINGS_KEY,
+  VERSIONS_KEY,
+  ACTIVE_VERSION_KEY,
+  ORDERS_KEY,
+  PURCHASES_KEY,
+  RETURNS_KEY,
+  CUSTOMERS_KEY,
+  EXPENSES_KEY,
+  INVESTORS_KEY,
+  DISTRIBUTIONS_KEY,
+  QUOTATIONS_KEY,
+  STOCK_ADJUSTMENTS_KEY,
+  RECOVERIES_KEY,
+  DB_INITIALIZED_KEY,
+];
 
 const normalizeStockKey = (val?: string): string =>
   (val || "")
@@ -255,6 +307,14 @@ const safeSetStorage = (key: string, value: string): void => {
     localStorage.setItem(key, value);
   } catch (err) {
     console.warn(`Storage write skipped/failed for ${key}:`, err);
+  }
+};
+
+const safeRemoveStorage = (key: string): void => {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore
   }
 };
 
@@ -294,9 +354,225 @@ const syncBundledSnapshotIfNeeded = (): void => {
   }
 };
 
+const buildDefaultAccountRecord = (): DistributionAccount => {
+  let pharmacyName = DEFAULT_SETTINGS.pharmacyName.trim() || "Al Barkat distribution";
+  let address = DEFAULT_SETTINGS.address;
+  let phone = DEFAULT_SETTINGS.phone;
+  let salesman = DEFAULT_SETTINGS.defaultSalesman;
+  try {
+    const rawSettings = localStorage.getItem(SETTINGS_KEY);
+    if (rawSettings) {
+      const parsed = JSON.parse(rawSettings);
+      if (parsed?.pharmacyName?.trim()) pharmacyName = parsed.pharmacyName.trim();
+      if (parsed?.address) address = parsed.address;
+      if (parsed?.phone) phone = parsed.phone;
+      if (parsed?.defaultSalesman) salesman = parsed.defaultSalesman;
+    }
+  } catch {
+    // ignore
+  }
+  const now = new Date().toISOString();
+  return {
+    id: DEFAULT_ACCOUNT_ID,
+    name: pharmacyName,
+    businessType: "Distribution",
+    city: "Chichawatni / Sahiwal",
+    address,
+    phone,
+    salesman,
+    colorTag: "blue",
+    isDefault: true,
+    createdAt: "2026-08-01T08:00:00.000Z",
+    updatedAt: now,
+  };
+};
+
+interface AccountDataset {
+  settings: PharmacySettings;
+  priceListVersions: PriceListVersion[];
+  activeVersionId: string;
+  orders: Order[];
+  purchases: PurchaseOrder[];
+  returns: ReturnRecord[];
+  customers: Customer[];
+  expenses: Expense[];
+  investors: Investor[];
+  distributions: MonthlyProfitDistribution[];
+  quotations: Quotation[];
+  stockAdjustments: StockAdjustment[];
+  recoveries: RecoveryRecord[];
+}
+
+const loadAccountDatasetFromStorage = (accountId: string): AccountDataset => {
+  const isDefault = accountId === DEFAULT_ACCOUNT_ID;
+  const k = (base: string) => getAccountStorageKey(base, accountId);
+
+  let alreadyInit = false;
+  try {
+    alreadyInit = localStorage.getItem(k(DB_INITIALIZED_KEY)) === "true";
+  } catch {
+    alreadyInit = false;
+  }
+
+  let settings: PharmacySettings = isDefault
+    ? { ...DEFAULT_SETTINGS }
+    : {
+        ...DEFAULT_SETTINGS,
+        pharmacyName: "New Distribution",
+        address: "",
+        phone: "",
+        licenseNo: "",
+        ntn: "",
+        logoUrl: undefined,
+        signatureUrl: undefined,
+      };
+  try {
+    const saved = localStorage.getItem(k(SETTINGS_KEY));
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (!parsed.footerRemarks || parsed.footerRemarks === "ORDER — AVAILABILITY FOR 30 DAYS") {
+        parsed.footerRemarks = DEFAULT_SETTINGS.footerRemarks;
+      }
+      settings = { ...settings, ...parsed };
+    }
+  } catch {
+    // ignore
+  }
+
+  let priceListVersions: PriceListVersion[] = isDefault
+    ? [
+        {
+          ...INITIAL_PRICE_LIST_VERSION,
+          products: sanitizeProductsWithCodes(INITIAL_PRODUCTS_V1),
+        },
+      ]
+    : [
+        {
+          id: "ver-1",
+          versionName: "Price List v1",
+          versionNumber: 1,
+          effectiveDate: new Date().toISOString().split("T")[0],
+          isCurrent: true,
+          itemCount: 0,
+          notes: "Workspace inventory price list",
+          products: [],
+        },
+      ];
+  try {
+    const saved = localStorage.getItem(k(VERSIONS_KEY));
+    if (saved !== null) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        priceListVersions = parsed.map((v: PriceListVersion) => ({
+          ...v,
+          products: sanitizeProductsWithCodes(v.products || []),
+        }));
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  let activeVersionId = priceListVersions.find((v) => v.isCurrent)?.id || priceListVersions[0]?.id || "ver-1";
+  try {
+    const savedId = localStorage.getItem(k(ACTIVE_VERSION_KEY));
+    if (savedId && priceListVersions.some((v) => v.id === savedId)) {
+      activeVersionId = savedId;
+    }
+  } catch {
+    // ignore
+  }
+
+  const readArray = <T,>(baseKey: string, defaultFallback: T[]): T[] => {
+    try {
+      const saved = localStorage.getItem(k(baseKey));
+      if (saved !== null) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    if (!isDefault || alreadyInit) return [];
+    return defaultFallback;
+  };
+
+  return {
+    settings,
+    priceListVersions,
+    activeVersionId,
+    orders: readArray<Order>(ORDERS_KEY, INITIAL_ORDERS),
+    purchases: readArray<PurchaseOrder>(PURCHASES_KEY, INITIAL_PURCHASES),
+    returns: readArray<ReturnRecord>(RETURNS_KEY, INITIAL_RETURNS),
+    customers: readArray<Customer>(CUSTOMERS_KEY, isDefault ? INITIAL_CUSTOMERS : []),
+    expenses: readArray<Expense>(EXPENSES_KEY, isDefault ? INITIAL_EXPENSES : []),
+    investors: readArray<Investor>(INVESTORS_KEY, isDefault ? INITIAL_INVESTORS : []),
+    distributions: readArray<MonthlyProfitDistribution>(DISTRIBUTIONS_KEY, isDefault ? INITIAL_DISTRIBUTIONS : []),
+    quotations: readArray<Quotation>(QUOTATIONS_KEY, INITIAL_QUOTATIONS),
+    stockAdjustments: readArray<StockAdjustment>(STOCK_ADJUSTMENTS_KEY, INITIAL_STOCK_ADJUSTMENTS),
+    recoveries: readArray<RecoveryRecord>(RECOVERIES_KEY, INITIAL_RECOVERIES),
+  };
+};
+
+const writeAccountDatasetToStorage = (accountId: string, data: AccountDataset): void => {
+  const k = (base: string) => getAccountStorageKey(base, accountId);
+  safeSetStorage(k(SETTINGS_KEY), JSON.stringify(data.settings));
+  safeSetStorage(k(VERSIONS_KEY), JSON.stringify(data.priceListVersions));
+  safeSetStorage(k(ACTIVE_VERSION_KEY), data.activeVersionId);
+  safeSetStorage(k(ORDERS_KEY), JSON.stringify(data.orders));
+  safeSetStorage(k(PURCHASES_KEY), JSON.stringify(data.purchases));
+  safeSetStorage(k(RETURNS_KEY), JSON.stringify(data.returns));
+  safeSetStorage(k(CUSTOMERS_KEY), JSON.stringify(data.customers));
+  safeSetStorage(k(EXPENSES_KEY), JSON.stringify(data.expenses));
+  safeSetStorage(k(INVESTORS_KEY), JSON.stringify(data.investors));
+  safeSetStorage(k(DISTRIBUTIONS_KEY), JSON.stringify(data.distributions));
+  safeSetStorage(k(QUOTATIONS_KEY), JSON.stringify(data.quotations));
+  safeSetStorage(k(STOCK_ADJUSTMENTS_KEY), JSON.stringify(data.stockAdjustments));
+  safeSetStorage(k(RECOVERIES_KEY), JSON.stringify(data.recoveries));
+  safeSetStorage(k(DB_INITIALIZED_KEY), "true");
+};
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Ensure latest bundled data snapshot is synced once on startup before reading state
   syncBundledSnapshotIfNeeded();
+
+  // Accounts Registry State
+  const [accounts, setAccounts] = useState<DistributionAccount[]>(() => {
+    try {
+      const saved = localStorage.getItem(ACCOUNTS_LIST_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const hasDefault = parsed.some((a) => a.id === DEFAULT_ACCOUNT_ID);
+          return hasDefault ? parsed : [buildDefaultAccountRecord(), ...parsed];
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return [buildDefaultAccountRecord()];
+  });
+
+  const [activeAccountId, setActiveAccountId] = useState<string>(() => {
+    try {
+      const savedId = localStorage.getItem(ACTIVE_ACCOUNT_ID_KEY);
+      if (savedId && accounts.some((a) => a.id === savedId)) {
+        return savedId;
+      }
+    } catch {
+      // ignore
+    }
+    return accounts[0]?.id || DEFAULT_ACCOUNT_ID;
+  });
+
+  const initialDatasetRef = useRef<AccountDataset | null>(null);
+  if (!initialDatasetRef.current) {
+    initialDatasetRef.current = loadAccountDatasetFromStorage(activeAccountId);
+  }
+  const initialDataset = initialDatasetRef.current;
+
+  // Track which account ID the current React state belongs to (prevents cross-account effect writes)
+  const loadedAccountIdRef = useRef<string>(activeAccountId);
 
   // Navigation
   const [activeNavTab, setActiveNavTab] = useState<string>("new-order");
@@ -305,218 +581,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [preselectedReturnOrderNumber, setPreselectedReturnOrderNumber] = useState<string | null>(null);
   const [preselectedReturnPurchaseRef, setPreselectedReturnPurchaseRef] = useState<string | null>(null);
 
-  // Check if system has completed its baseline first-time setup
-  const isAlreadyInitialized = (() => {
-    try {
-      return localStorage.getItem(DB_INITIALIZED_KEY) === "true";
-    } catch {
-      return false;
-    }
-  })();
-
-  // Mark initialized so baseline demo data never overwrites user deletions/modifications
+  // Mark active account initialized so baseline demo data never overwrites user deletions/modifications
   useEffect(() => {
-    try {
-      localStorage.setItem(DB_INITIALIZED_KEY, "true");
-    } catch (e) {
-      console.warn("Storage notice:", e);
-    }
-  }, []);
+    safeSetStorage(getAccountStorageKey(DB_INITIALIZED_KEY, activeAccountId), "true");
+  }, [activeAccountId]);
 
-  // Settings State
-  const [settings, setSettings] = useState<PharmacySettings>(() => {
-    try {
-      const saved = localStorage.getItem(SETTINGS_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        // If the saved remarks was the old placeholder or empty, upgrade to the new legal remark
-        if (!parsed.footerRemarks || parsed.footerRemarks === "ORDER — AVAILABILITY FOR 30 DAYS") {
-          parsed.footerRemarks = DEFAULT_SETTINGS.footerRemarks;
-        }
-        return { ...DEFAULT_SETTINGS, ...parsed };
-      }
-      return DEFAULT_SETTINGS;
-    } catch {
-      return DEFAULT_SETTINGS;
-    }
-  });
+  useEffect(() => {
+    safeSetStorage(ACCOUNTS_LIST_KEY, JSON.stringify(accounts));
+  }, [accounts]);
 
-  // Price List Versions State (Guaranteed with auto-generated clean Product Codes)
-  const [priceListVersions, setPriceListVersions] = useState<PriceListVersion[]>(() => {
-    try {
-      const saved = localStorage.getItem(VERSIONS_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((v: PriceListVersion) => ({
-            ...v,
-            products: sanitizeProductsWithCodes(v.products || []),
-          }));
-        }
-      }
-    } catch (e) {
-      console.warn("Failed to load saved price lists", e);
-    }
-    return [
-      {
-        ...INITIAL_PRICE_LIST_VERSION,
-        products: sanitizeProductsWithCodes(INITIAL_PRODUCTS_V1),
-      },
-    ];
-  });
+  useEffect(() => {
+    safeSetStorage(ACTIVE_ACCOUNT_ID_KEY, activeAccountId);
+  }, [activeAccountId]);
 
-  const [activeVersionId, setActiveVersionId] = useState<string>(() => {
-    try {
-      const savedId = localStorage.getItem(ACTIVE_VERSION_KEY);
-      if (savedId && priceListVersions.some((v) => v.id === savedId)) {
-        return savedId;
-      }
-    } catch {
-      // ignore
-    }
-    const currentVer = priceListVersions.find((v) => v.isCurrent);
-    return currentVer?.id || priceListVersions[0]?.id || "ver-1";
-  });
+  const activeAccount =
+    accounts.find((a) => a.id === activeAccountId) || accounts[0] || buildDefaultAccountRecord();
 
-  // Orders State (Sales) - Strict persistence so sold quantities never automatically re-add
-  const [orders, setOrders] = useState<Order[]>(() => {
-    try {
-      const saved = localStorage.getItem(ORDERS_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      console.warn("Failed to load saved orders", e);
-    }
-    return isAlreadyInitialized ? [] : INITIAL_ORDERS;
-  });
-
-  // Purchases State - Strict persistence so deleted purchases never resurrect
-  const [purchases, setPurchases] = useState<PurchaseOrder[]>(() => {
-    try {
-      const saved = localStorage.getItem(PURCHASES_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      console.warn("Failed to load saved purchases", e);
-    }
-    return isAlreadyInitialized ? [] : INITIAL_PURCHASES;
-  });
-
-  // Returns State
-  const [returns, setReturns] = useState<ReturnRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem(RETURNS_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      console.warn("Failed to load saved returns", e);
-    }
-    return isAlreadyInitialized ? [] : INITIAL_RETURNS;
-  });
-
-  // Customers State (Loaded from storage or initialized from default customers + past orders)
-  const [customers, setCustomers] = useState<Customer[]>(() => {
-    try {
-      const saved = localStorage.getItem(CUSTOMERS_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      console.warn("Failed to load saved customers", e);
-    }
-    return INITIAL_CUSTOMERS;
-  });
-
-  // Expenses State (Daily Expenses & Ledger)
-  const [expenses, setExpenses] = useState<Expense[]>(() => {
-    try {
-      const saved = localStorage.getItem(EXPENSES_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      console.warn("Failed to load saved expenses", e);
-    }
-    return INITIAL_EXPENSES;
-  });
-
-  // Investors State (Partners & Capital Shares)
-  const [investors, setInvestors] = useState<Investor[]>(() => {
-    try {
-      const saved = localStorage.getItem(INVESTORS_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      console.warn("Failed to load saved investors", e);
-    }
-    return INITIAL_INVESTORS;
-  });
-
-  // Monthly Profit Distributions State
-  const [distributions, setDistributions] = useState<MonthlyProfitDistribution[]>(() => {
-    try {
-      const saved = localStorage.getItem(DISTRIBUTIONS_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      console.warn("Failed to load saved distributions", e);
-    }
-    return INITIAL_DISTRIBUTIONS;
-  });
-
-  // Quotations State (Estimates & Proforma Invoices)
-  const [quotations, setQuotations] = useState<Quotation[]>(() => {
-    try {
-      const saved = localStorage.getItem(QUOTATIONS_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      console.warn("Failed to load saved quotations", e);
-    }
-    return isAlreadyInitialized ? [] : INITIAL_QUOTATIONS;
-  });
-
-  // Stock Adjustments State (Physical Inventory Reconciliations) - Never resurrect deleted adjustments
-  const [stockAdjustments, setStockAdjustments] = useState<StockAdjustment[]>(() => {
-    try {
-      const saved = localStorage.getItem(STOCK_ADJUSTMENTS_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      console.warn("Failed to load saved stock adjustments", e);
-    }
-    return isAlreadyInitialized ? [] : INITIAL_STOCK_ADJUSTMENTS;
-  });
-
-  // Daily Recoveries State
-  const [recoveries, setRecoveries] = useState<RecoveryRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem(RECOVERIES_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      console.warn("Failed to load saved recoveries", e);
-    }
-    return isAlreadyInitialized ? [] : INITIAL_RECOVERIES;
-  });
+  // Scoped Dataset States
+  const [settings, setSettings] = useState<PharmacySettings>(initialDataset.settings);
+  const [priceListVersions, setPriceListVersions] = useState<PriceListVersion[]>(
+    initialDataset.priceListVersions
+  );
+  const [activeVersionId, setActiveVersionId] = useState<string>(initialDataset.activeVersionId);
+  const [orders, setOrders] = useState<Order[]>(initialDataset.orders);
+  const [purchases, setPurchases] = useState<PurchaseOrder[]>(initialDataset.purchases);
+  const [returns, setReturns] = useState<ReturnRecord[]>(initialDataset.returns);
+  const [customers, setCustomers] = useState<Customer[]>(initialDataset.customers);
+  const [expenses, setExpenses] = useState<Expense[]>(initialDataset.expenses);
+  const [investors, setInvestors] = useState<Investor[]>(initialDataset.investors);
+  const [distributions, setDistributions] = useState<MonthlyProfitDistribution[]>(
+    initialDataset.distributions
+  );
+  const [quotations, setQuotations] = useState<Quotation[]>(initialDataset.quotations);
+  const [stockAdjustments, setStockAdjustments] = useState<StockAdjustment[]>(
+    initialDataset.stockAdjustments
+  );
+  const [recoveries, setRecoveries] = useState<RecoveryRecord[]>(initialDataset.recoveries);
 
   // Live refs so consecutive saves within the same render tick never see stale closures
   const priceListVersionsRef = useRef<PriceListVersion[]>(priceListVersions);
@@ -697,68 +797,87 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
-  // Persistence Effects (protected against WebView / QuotaExceededError)
+  // Persistence Effects scoped to the active account (protected against cross-account overwrite & QuotaExceededError)
   useEffect(() => {
-    safeSetStorage(SETTINGS_KEY, JSON.stringify(settings));
-  }, [settings]);
+    if (loadedAccountIdRef.current !== activeAccountId) return;
+    safeSetStorage(getAccountStorageKey(SETTINGS_KEY, activeAccountId), JSON.stringify(settings));
+  }, [settings, activeAccountId]);
 
   useEffect(() => {
-    safeSetStorage(VERSIONS_KEY, JSON.stringify(priceListVersions));
-  }, [priceListVersions]);
+    if (loadedAccountIdRef.current !== activeAccountId) return;
+    safeSetStorage(getAccountStorageKey(VERSIONS_KEY, activeAccountId), JSON.stringify(priceListVersions));
+  }, [priceListVersions, activeAccountId]);
 
   useEffect(() => {
+    if (loadedAccountIdRef.current !== activeAccountId) return;
     if (activeVersionId) {
-      safeSetStorage(ACTIVE_VERSION_KEY, activeVersionId);
+      safeSetStorage(getAccountStorageKey(ACTIVE_VERSION_KEY, activeAccountId), activeVersionId);
     }
-  }, [activeVersionId]);
+  }, [activeVersionId, activeAccountId]);
 
   useEffect(() => {
-    safeSetStorage(ORDERS_KEY, JSON.stringify(orders));
-  }, [orders]);
+    if (loadedAccountIdRef.current !== activeAccountId) return;
+    safeSetStorage(getAccountStorageKey(ORDERS_KEY, activeAccountId), JSON.stringify(orders));
+  }, [orders, activeAccountId]);
 
   useEffect(() => {
-    safeSetStorage(PURCHASES_KEY, JSON.stringify(purchases));
-  }, [purchases]);
+    if (loadedAccountIdRef.current !== activeAccountId) return;
+    safeSetStorage(getAccountStorageKey(PURCHASES_KEY, activeAccountId), JSON.stringify(purchases));
+  }, [purchases, activeAccountId]);
 
   useEffect(() => {
-    safeSetStorage(RETURNS_KEY, JSON.stringify(returns));
-  }, [returns]);
+    if (loadedAccountIdRef.current !== activeAccountId) return;
+    safeSetStorage(getAccountStorageKey(RETURNS_KEY, activeAccountId), JSON.stringify(returns));
+  }, [returns, activeAccountId]);
 
   useEffect(() => {
-    safeSetStorage(CUSTOMERS_KEY, JSON.stringify(customers));
-  }, [customers]);
+    if (loadedAccountIdRef.current !== activeAccountId) return;
+    safeSetStorage(getAccountStorageKey(CUSTOMERS_KEY, activeAccountId), JSON.stringify(customers));
+  }, [customers, activeAccountId]);
 
   useEffect(() => {
-    safeSetStorage(EXPENSES_KEY, JSON.stringify(expenses));
-  }, [expenses]);
+    if (loadedAccountIdRef.current !== activeAccountId) return;
+    safeSetStorage(getAccountStorageKey(EXPENSES_KEY, activeAccountId), JSON.stringify(expenses));
+  }, [expenses, activeAccountId]);
 
   useEffect(() => {
-    safeSetStorage(INVESTORS_KEY, JSON.stringify(investors));
-  }, [investors]);
+    if (loadedAccountIdRef.current !== activeAccountId) return;
+    safeSetStorage(getAccountStorageKey(INVESTORS_KEY, activeAccountId), JSON.stringify(investors));
+  }, [investors, activeAccountId]);
 
   useEffect(() => {
-    safeSetStorage(DISTRIBUTIONS_KEY, JSON.stringify(distributions));
-  }, [distributions]);
+    if (loadedAccountIdRef.current !== activeAccountId) return;
+    safeSetStorage(getAccountStorageKey(DISTRIBUTIONS_KEY, activeAccountId), JSON.stringify(distributions));
+  }, [distributions, activeAccountId]);
 
   useEffect(() => {
-    safeSetStorage(QUOTATIONS_KEY, JSON.stringify(quotations));
-  }, [quotations]);
+    if (loadedAccountIdRef.current !== activeAccountId) return;
+    safeSetStorage(getAccountStorageKey(QUOTATIONS_KEY, activeAccountId), JSON.stringify(quotations));
+  }, [quotations, activeAccountId]);
 
   useEffect(() => {
-    safeSetStorage(STOCK_ADJUSTMENTS_KEY, JSON.stringify(stockAdjustments));
-  }, [stockAdjustments]);
+    if (loadedAccountIdRef.current !== activeAccountId) return;
+    safeSetStorage(getAccountStorageKey(STOCK_ADJUSTMENTS_KEY, activeAccountId), JSON.stringify(stockAdjustments));
+  }, [stockAdjustments, activeAccountId]);
 
   useEffect(() => {
-    safeSetStorage(RECOVERIES_KEY, JSON.stringify(recoveries));
-  }, [recoveries]);
+    if (loadedAccountIdRef.current !== activeAccountId) return;
+    safeSetStorage(getAccountStorageKey(RECOVERIES_KEY, activeAccountId), JSON.stringify(recoveries));
+  }, [recoveries, activeAccountId]);
 
   const updateSettings = (newSettings: Partial<PharmacySettings>) => {
     setSettings((prev) => ({ ...prev, ...newSettings }));
   };
 
+  const getApiHeaders = (includeJson = true): Record<string, string> =>
+    includeJson
+      ? { "Content-Type": "application/json", "x-account-id": loadedAccountIdRef.current }
+      : { "x-account-id": loadedAccountIdRef.current };
+
   // Active Products helper
   const currentActiveVersion = priceListVersions.find((v) => v.id === activeVersionId) || priceListVersions[0];
-  const currentProducts = currentActiveVersion?.products || INITIAL_PRODUCTS_V1;
+  const currentProducts =
+    currentActiveVersion?.products || (activeAccountId === DEFAULT_ACCOUNT_ID ? INITIAL_PRODUCTS_V1 : []);
 
   // Add new version of price list
   const saveNewPriceListVersion = (
@@ -1230,7 +1349,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Sync to backend API
     fetch("/api/stock-adjustments", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getApiHeaders(true),
       body: JSON.stringify(zeroAdjustment),
     }).catch(() => {});
 
@@ -1422,7 +1541,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Sync with backend API
     fetch("/api/orders", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getApiHeaders(true),
       body: JSON.stringify(recalculated),
     }).catch((err) => console.warn("Backend order sync notice:", err));
 
@@ -1853,7 +1972,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Delete Order
   const deleteOrder = (orderId: string) => {
-    fetch(`/api/orders/${orderId}`, { method: "DELETE" }).catch((err) =>
+    fetch(`/api/orders/${orderId}`, { method: "DELETE", headers: getApiHeaders(false) }).catch((err) =>
       console.warn("Backend delete order notice:", err)
     );
     setOrders((prev) => prev.filter((o) => o.id !== orderId));
@@ -1861,7 +1980,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteMultipleOrders = (orderIds: string[]) => {
     orderIds.forEach((id) => {
-      fetch(`/api/orders/${id}`, { method: "DELETE" }).catch((err) =>
+      fetch(`/api/orders/${id}`, { method: "DELETE", headers: getApiHeaders(false) }).catch((err) =>
         console.warn("Backend delete order notice:", err)
       );
     });
@@ -2085,7 +2204,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Sync to backend API
     fetch("/api/purchases", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getApiHeaders(true),
       body: JSON.stringify(normalizedPurchase),
     }).catch((err) => console.warn("Backend purchase sync notice:", err));
 
@@ -2094,7 +2213,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Delete Purchase (Verifies it won't cause negative stock)
   const deletePurchase = (purchaseId: string) => {
-    fetch(`/api/purchases/${purchaseId}`, { method: "DELETE" }).catch((err) =>
+    fetch(`/api/purchases/${purchaseId}`, { method: "DELETE", headers: getApiHeaders(false) }).catch((err) =>
       console.warn("Backend delete purchase notice:", err)
     );
     purchasesRef.current = purchasesRef.current.filter((p) => p.id !== purchaseId);
@@ -2103,7 +2222,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteMultiplePurchases = (purchaseIds: string[]) => {
     purchaseIds.forEach((id) => {
-      fetch(`/api/purchases/${id}`, { method: "DELETE" }).catch((err) =>
+      fetch(`/api/purchases/${id}`, { method: "DELETE", headers: getApiHeaders(false) }).catch((err) =>
         console.warn("Backend delete purchase notice:", err)
       );
     });
@@ -2651,11 +2770,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetQuotationsToDefault = () => {
     setQuotations(INITIAL_QUOTATIONS);
-    try {
-      localStorage.setItem(QUOTATIONS_KEY, JSON.stringify(INITIAL_QUOTATIONS));
-    } catch (e) {
-      console.error("Failed to reset quotations", e);
-    }
+    safeSetStorage(
+      getAccountStorageKey(QUOTATIONS_KEY, loadedAccountIdRef.current),
+      JSON.stringify(INITIAL_QUOTATIONS)
+    );
   };
 
   // Stock Adjustment Management (Manual Increase / Decrease)
@@ -2794,11 +2912,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetStockAdjustmentsToDefault = () => {
     setStockAdjustments(INITIAL_STOCK_ADJUSTMENTS);
-    try {
-      localStorage.setItem(STOCK_ADJUSTMENTS_KEY, JSON.stringify(INITIAL_STOCK_ADJUSTMENTS));
-    } catch (e) {
-      console.error("Failed to reset stock adjustments", e);
-    }
+    safeSetStorage(
+      getAccountStorageKey(STOCK_ADJUSTMENTS_KEY, loadedAccountIdRef.current),
+      JSON.stringify(INITIAL_STOCK_ADJUSTMENTS)
+    );
   };
 
   // Complete Product Movement History across Purchases, Sales, Returns & Adjustments
@@ -3116,7 +3233,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return [...summaries, ...extraProducts.map(buildSummaryForProduct)];
   };
 
-  // Export / Import
+  // Export / Import (scoped to active account)
   const exportDatabaseJson = (): string => {
     return JSON.stringify(
       {
@@ -3144,32 +3261,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const importDatabaseJson = (jsonStr: string): boolean => {
     try {
       const data = JSON.parse(jsonStr);
-      if (data.settings) setSettings(data.settings);
-      if (Array.isArray(data.priceListVersions)) {
-        setPriceListVersions(data.priceListVersions);
-        if (data.activeVersionId) {
-          setActiveVersionId(data.activeVersionId);
-        } else if (data.priceListVersions[0]) {
-          setActiveVersionId(data.priceListVersions[0].id);
-        }
+      if (!data || typeof data !== "object") return false;
+      if (data.settings) setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
+      if (Array.isArray(data.priceListVersions) && data.priceListVersions.length > 0) {
+        const sanitizedVersions = data.priceListVersions.map((v: PriceListVersion) => ({
+          ...v,
+          products: sanitizeProductsWithCodes(v.products || []),
+        }));
+        setPriceListVersions(sanitizedVersions);
+        priceListVersionsRef.current = sanitizedVersions;
+        const targetVerId =
+          data.activeVersionId && sanitizedVersions.some((v: PriceListVersion) => v.id === data.activeVersionId)
+            ? data.activeVersionId
+            : sanitizedVersions[0].id;
+        setActiveVersionId(targetVerId);
+        activeVersionIdRef.current = targetVerId;
       } else if (data.activeVersionId) {
         setActiveVersionId(data.activeVersionId);
+        activeVersionIdRef.current = data.activeVersionId;
       }
       if (Array.isArray(data.orders)) setOrders(data.orders);
-      if (Array.isArray(data.purchases)) setPurchases(data.purchases);
-      if (Array.isArray(data.returns)) setReturns(data.returns);
+      if (Array.isArray(data.purchases)) {
+        setPurchases(data.purchases);
+        purchasesRef.current = data.purchases;
+      }
+      if (Array.isArray(data.returns)) {
+        setReturns(data.returns);
+        returnsRef.current = data.returns;
+      }
       if (Array.isArray(data.customers)) setCustomers(data.customers);
-      if (Array.isArray(data.expenses)) setExpenses(data.expenses);
+      if (Array.isArray(data.expenses)) {
+        setExpenses(data.expenses);
+        expensesRef.current = data.expenses;
+      }
       if (Array.isArray(data.investors)) setInvestors(data.investors);
       if (Array.isArray(data.distributions)) setDistributions(data.distributions);
-      if (Array.isArray(data.quotations)) setQuotations(data.quotations);
-      if (Array.isArray(data.stockAdjustments)) setStockAdjustments(data.stockAdjustments);
-      if (Array.isArray(data.recoveries)) setRecoveries(data.recoveries);
-      try {
-        localStorage.setItem(DB_INITIALIZED_KEY, "true");
-      } catch {
-        // Ignore storage errors
+      if (Array.isArray(data.quotations)) {
+        setQuotations(data.quotations);
+        quotationsRef.current = data.quotations;
       }
+      if (Array.isArray(data.stockAdjustments)) {
+        setStockAdjustments(data.stockAdjustments);
+        stockAdjustmentsRef.current = data.stockAdjustments;
+      }
+      if (Array.isArray(data.recoveries)) setRecoveries(data.recoveries);
+
+      safeSetStorage(getAccountStorageKey(DB_INITIALIZED_KEY, loadedAccountIdRef.current), "true");
       return true;
     } catch (e) {
       console.error("Failed to import JSON data", e);
@@ -3180,10 +3317,484 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const resetToDefaultCatalog = () => {
     setPriceListVersions([INITIAL_PRICE_LIST_VERSION]);
     setActiveVersionId(INITIAL_PRICE_LIST_VERSION.id);
+    safeSetStorage(
+      getAccountStorageKey(VERSIONS_KEY, loadedAccountIdRef.current),
+      JSON.stringify([INITIAL_PRICE_LIST_VERSION])
+    );
+  };
+
+  // Multi-Account / Multi-Distribution Workspace Actions
+  const flushCurrentAccountState = () => {
+    const currentId = loadedAccountIdRef.current;
+    writeAccountDatasetToStorage(currentId, {
+      settings,
+      priceListVersions,
+      activeVersionId,
+      orders,
+      purchases,
+      returns,
+      customers,
+      expenses,
+      investors,
+      distributions,
+      quotations,
+      stockAdjustments,
+      recoveries,
+    });
+  };
+
+  const applyDatasetToActiveState = (targetId: string, dataset: AccountDataset) => {
+    loadedAccountIdRef.current = targetId;
+    priceListVersionsRef.current = dataset.priceListVersions;
+    activeVersionIdRef.current = dataset.activeVersionId;
+    purchasesRef.current = dataset.purchases;
+    quotationsRef.current = dataset.quotations;
+    returnsRef.current = dataset.returns;
+    expensesRef.current = dataset.expenses;
+    stockAdjustmentsRef.current = dataset.stockAdjustments;
+
+    setSettings(dataset.settings);
+    setPriceListVersions(dataset.priceListVersions);
+    setActiveVersionId(dataset.activeVersionId);
+    setOrders(dataset.orders);
+    setPurchases(dataset.purchases);
+    setReturns(dataset.returns);
+    setCustomers(dataset.customers);
+    setExpenses(dataset.expenses);
+    setInvestors(dataset.investors);
+    setDistributions(dataset.distributions);
+    setQuotations(dataset.quotations);
+    setStockAdjustments(dataset.stockAdjustments);
+    setRecoveries(dataset.recoveries);
+
+    const today = new Date().toISOString().split("T")[0];
+    const activeVer =
+      dataset.priceListVersions.find((v) => v.id === dataset.activeVersionId) ||
+      dataset.priceListVersions[0];
+
+    setDraftOrder({
+      id: "draft-" + Date.now(),
+      orderNumber: getNextSequenceNumber(dataset.orders.map((o) => o.orderNumber), "ORD"),
+      customerName: "",
+      customerCode: "",
+      customerAddress: "",
+      customerCity: "Sahiwal",
+      customerPhone: "",
+      customerLicenseNo: "",
+      customerNtn: "",
+      orderDate: today,
+      salesman: dataset.settings.defaultSalesman || "ADNAN",
+      summaryNo: "",
+      notes: "",
+      items: [],
+      subtotal: 0,
+      discount: 0,
+      tax: 0,
+      advanceTax: 0,
+      grandTotal: 0,
+      grandTotalInWords: "Rupee Zero",
+      paidAmount: 0,
+      pendingAmount: 0,
+      previousPendingAmount: 0,
+      carriedLedgerPending: 0,
+      paymentStatus: "Paid",
+      paymentMethod: "Cash",
+      dueDate: "",
+      paymentNotes: "",
+      priceListVersion: activeVer ? activeVer.versionName : "Price List v1",
+      pdfTemplate: dataset.settings.defaultPdfTemplate || "nafees_ak",
+      status: "Draft",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    setSelectedPreviewOrder(null);
+    setPreselectedRecoveryCustomer(null);
+    setPreselectedReturnOrderNumber(null);
+    setPreselectedReturnPurchaseRef(null);
+    setActiveAccountId(targetId);
+  };
+
+  const switchAccount = (targetId: string) => {
+    if (!targetId || targetId === loadedAccountIdRef.current) return;
+    if (!accounts.some((a) => a.id === targetId)) return;
+
+    flushCurrentAccountState();
+    const dataset = loadAccountDatasetFromStorage(targetId);
+    applyDatasetToActiveState(targetId, dataset);
+  };
+
+  const createAccount = (payload: {
+    name: string;
+    businessType: AccountBusinessType;
+    city?: string;
+    phone?: string;
+    address?: string;
+    salesman?: string;
+    notes?: string;
+    colorTag?: DistributionAccount["colorTag"];
+    templateMode: NewAccountTemplateMode;
+    importJsonData?: string;
+  }): { success: boolean; account?: DistributionAccount; error?: string } => {
+    const cleanName = (payload.name || "").trim();
+    if (!cleanName) {
+      return { success: false, error: "Account / distribution name is required." };
+    }
+
+    flushCurrentAccountState();
+
+    const nowIso = new Date().toISOString();
+    const today = nowIso.split("T")[0];
+    const newId = `acc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const baseSettings: PharmacySettings = {
+      ...DEFAULT_SETTINGS,
+      pharmacyName: cleanName,
+      address: payload.address?.trim() || payload.city?.trim() || "",
+      phone: payload.phone?.trim() || "",
+      licenseNo: "",
+      ntn: "",
+      defaultSalesman: payload.salesman?.trim() || settings.defaultSalesman || "Salesman",
+      preparedBy: payload.salesman?.trim() || settings.preparedBy || "",
+      printedBy: payload.salesman?.trim() || settings.printedBy || "",
+      logoUrl: undefined,
+      signatureUrl: undefined,
+    };
+
+    let dataset: AccountDataset = {
+      settings: baseSettings,
+      priceListVersions: [
+        {
+          id: "ver-1",
+          versionName: "Price List v1",
+          versionNumber: 1,
+          effectiveDate: today,
+          isCurrent: true,
+          itemCount: 0,
+          notes: `Inventory list for ${cleanName}`,
+          products: [],
+        },
+      ],
+      activeVersionId: "ver-1",
+      orders: [],
+      purchases: [],
+      returns: [],
+      customers: [],
+      expenses: [],
+      investors: [],
+      distributions: [],
+      quotations: [],
+      stockAdjustments: [],
+      recoveries: [],
+    };
+
+    if (payload.importJsonData && payload.importJsonData.trim()) {
+      try {
+        const parsed = JSON.parse(payload.importJsonData);
+        if (!parsed || typeof parsed !== "object") {
+          return { success: false, error: "Invalid JSON backup file format." };
+        }
+        if (parsed.settings) {
+          dataset.settings = {
+            ...baseSettings,
+            ...parsed.settings,
+            pharmacyName: parsed.settings.pharmacyName || cleanName,
+          };
+        }
+        if (Array.isArray(parsed.priceListVersions) && parsed.priceListVersions.length > 0) {
+          dataset.priceListVersions = parsed.priceListVersions.map((v: PriceListVersion) => ({
+            ...v,
+            products: sanitizeProductsWithCodes(v.products || []),
+          }));
+          dataset.activeVersionId =
+            parsed.activeVersionId &&
+            dataset.priceListVersions.some((v) => v.id === parsed.activeVersionId)
+              ? parsed.activeVersionId
+              : dataset.priceListVersions[0].id;
+        }
+        if (Array.isArray(parsed.orders)) dataset.orders = parsed.orders;
+        if (Array.isArray(parsed.purchases)) dataset.purchases = parsed.purchases;
+        if (Array.isArray(parsed.returns)) dataset.returns = parsed.returns;
+        if (Array.isArray(parsed.customers)) dataset.customers = parsed.customers;
+        if (Array.isArray(parsed.expenses)) dataset.expenses = parsed.expenses;
+        if (Array.isArray(parsed.investors)) dataset.investors = parsed.investors;
+        if (Array.isArray(parsed.distributions)) dataset.distributions = parsed.distributions;
+        if (Array.isArray(parsed.quotations)) dataset.quotations = parsed.quotations;
+        if (Array.isArray(parsed.stockAdjustments)) dataset.stockAdjustments = parsed.stockAdjustments;
+        if (Array.isArray(parsed.recoveries)) dataset.recoveries = parsed.recoveries;
+      } catch {
+        return { success: false, error: "Could not parse the uploaded JSON backup file." };
+      }
+    } else if (payload.templateMode === "catalog_only") {
+      const clonedVersions: PriceListVersion[] = JSON.parse(JSON.stringify(priceListVersions));
+      dataset.priceListVersions = clonedVersions;
+      dataset.activeVersionId =
+        clonedVersions.find((v) => v.id === activeVersionId)?.id || clonedVersions[0]?.id || "ver-1";
+    } else if (payload.templateMode === "clone_current") {
+      dataset = {
+        settings: {
+          ...JSON.parse(JSON.stringify(settings)),
+          pharmacyName: cleanName,
+          address: payload.address?.trim() || settings.address,
+          phone: payload.phone?.trim() || settings.phone,
+          defaultSalesman: payload.salesman?.trim() || settings.defaultSalesman,
+        },
+        priceListVersions: JSON.parse(JSON.stringify(priceListVersions)),
+        activeVersionId,
+        orders: JSON.parse(JSON.stringify(orders)),
+        purchases: JSON.parse(JSON.stringify(purchases)),
+        returns: JSON.parse(JSON.stringify(returns)),
+        customers: JSON.parse(JSON.stringify(customers)),
+        expenses: JSON.parse(JSON.stringify(expenses)),
+        investors: JSON.parse(JSON.stringify(investors)),
+        distributions: JSON.parse(JSON.stringify(distributions)),
+        quotations: JSON.parse(JSON.stringify(quotations)),
+        stockAdjustments: JSON.parse(JSON.stringify(stockAdjustments)),
+        recoveries: JSON.parse(JSON.stringify(recoveries)),
+      };
+    }
+
+    writeAccountDatasetToStorage(newId, dataset);
+
+    const newAccount: DistributionAccount = {
+      id: newId,
+      name: cleanName,
+      businessType: payload.businessType || "Distribution",
+      city: payload.city?.trim() || "",
+      phone: payload.phone?.trim() || dataset.settings.phone || "",
+      address: payload.address?.trim() || dataset.settings.address || "",
+      salesman: payload.salesman?.trim() || dataset.settings.defaultSalesman || "",
+      notes: payload.notes?.trim() || "",
+      colorTag: payload.colorTag || "emerald",
+      isDefault: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    setAccounts((prev) => [...prev, newAccount]);
+    applyDatasetToActiveState(newId, dataset);
+    return { success: true, account: newAccount };
+  };
+
+  const updateAccount = (accountId: string, updates: Partial<DistributionAccount>) => {
+    const nowIso = new Date().toISOString();
+    setAccounts((prev) =>
+      prev.map((acc) => (acc.id === accountId ? { ...acc, ...updates, updatedAt: nowIso } : acc))
+    );
+
+    if (accountId === loadedAccountIdRef.current) {
+      setSettings((prev) => ({
+        ...prev,
+        ...(updates.name !== undefined && updates.name.trim() ? { pharmacyName: updates.name.trim() } : {}),
+        ...(updates.address !== undefined ? { address: updates.address } : {}),
+        ...(updates.phone !== undefined ? { phone: updates.phone } : {}),
+        ...(updates.salesman !== undefined ? { defaultSalesman: updates.salesman } : {}),
+      }));
+    } else {
+      const targetDataset = loadAccountDatasetFromStorage(accountId);
+      targetDataset.settings = {
+        ...targetDataset.settings,
+        ...(updates.name !== undefined && updates.name.trim() ? { pharmacyName: updates.name.trim() } : {}),
+        ...(updates.address !== undefined ? { address: updates.address } : {}),
+        ...(updates.phone !== undefined ? { phone: updates.phone } : {}),
+        ...(updates.salesman !== undefined ? { defaultSalesman: updates.salesman } : {}),
+      };
+      writeAccountDatasetToStorage(accountId, targetDataset);
+    }
+  };
+
+  const deleteAccount = (accountId: string): { success: boolean; error?: string } => {
+    const target = accounts.find((a) => a.id === accountId);
+    if (!target) return { success: false, error: "Account not found." };
+    if (target.isDefault || accountId === DEFAULT_ACCOUNT_ID) {
+      return { success: false, error: "Primary default account cannot be deleted." };
+    }
+    if (accounts.length <= 1) {
+      return { success: false, error: "At least one account must remain active." };
+    }
+
+    const remaining = accounts.filter((a) => a.id !== accountId);
+    if (loadedAccountIdRef.current === accountId) {
+      const fallback = remaining[0];
+      const dataset = loadAccountDatasetFromStorage(fallback.id);
+      applyDatasetToActiveState(fallback.id, dataset);
+    }
+
+    ACCOUNT_DATA_KEYS.forEach((baseKey) => {
+      safeRemoveStorage(getAccountStorageKey(baseKey, accountId));
+    });
+
+    fetch(`/api/accounts/${encodeURIComponent(accountId)}`, { method: "DELETE" }).catch(() => {});
+
+    setAccounts(remaining);
+    return { success: true };
+  };
+
+  const computeStatsForDataset = (dataset: AccountDataset): AccountSummaryStats => {
+    const activeVer =
+      dataset.priceListVersions.find((v) => v.id === dataset.activeVersionId) ||
+      dataset.priceListVersions[0];
+    const productsList = activeVer?.products || [];
+
+    const purchasedMap = new Map<string, number>();
+    const soldMap = new Map<string, number>();
+    const returnsMap = new Map<string, number>();
+    const adjMap = new Map<string, number>();
+
+    dataset.purchases.forEach((pur) => {
+      (pur.items || []).forEach((it) => {
+        const key = normalizeStockKey(it.productName);
+        if (!key) return;
+        purchasedMap.set(key, (purchasedMap.get(key) || 0) + (Number(it.quantity) || 0) + (Number(it.bon) || 0));
+      });
+    });
+    dataset.orders.forEach((ord) => {
+      (ord.items || []).forEach((it) => {
+        const key = normalizeStockKey(it.productName);
+        if (!key) return;
+        soldMap.set(key, (soldMap.get(key) || 0) + (Number(it.quantity) || 0) + (Number(it.bon) || 0));
+      });
+    });
+    dataset.returns.forEach((ret) => {
+      (ret.items || []).forEach((it) => {
+        const key = normalizeStockKey(it.productName);
+        if (!key) return;
+        const qty = Number(it.quantity) || 0;
+        if (ret.returnType === "Sale Return" && it.condition === "Restockable") {
+          returnsMap.set(key, (returnsMap.get(key) || 0) + qty);
+        } else if (ret.returnType === "Purchase Return") {
+          returnsMap.set(key, (returnsMap.get(key) || 0) - qty);
+        }
+      });
+    });
+    dataset.stockAdjustments.forEach((adj) => {
+      const key = normalizeStockKey(adj.productName);
+      if (!key) return;
+      const qty = Number(adj.quantity) || 0;
+      adjMap.set(key, (adjMap.get(key) || 0) + (adj.type === "Increase" ? qty : -qty));
+    });
+
+    const allKeys = new Set<string>([
+      ...productsList.map((p) => normalizeStockKey(p.name)).filter(Boolean),
+      ...purchasedMap.keys(),
+      ...adjMap.keys(),
+    ]);
+
+    let inStockCount = 0;
+    let totalStockUnits = 0;
+    allKeys.forEach((key) => {
+      const net = Math.max(
+        0,
+        (purchasedMap.get(key) || 0) -
+          (soldMap.get(key) || 0) +
+          (returnsMap.get(key) || 0) +
+          (adjMap.get(key) || 0)
+      );
+      if (net > 0) {
+        inStockCount++;
+        totalStockUnits += net;
+      }
+    });
+
+    const totalSalesAmount = dataset.orders.reduce((sum, o) => sum + (Number(o.grandTotal) || 0), 0);
+    const totalPendingDues = dataset.orders.reduce((sum, o) => sum + (Number(o.pendingAmount) || 0), 0);
+
+    return {
+      productCount: productsList.length,
+      inStockCount,
+      totalStockUnits,
+      ordersCount: dataset.orders.length,
+      purchasesCount: dataset.purchases.length,
+      customersCount: dataset.customers.length,
+      totalSalesAmount,
+      totalPendingDues,
+      pharmacyName: dataset.settings.pharmacyName,
+    };
+  };
+
+  const getAccountSummaryStats = (accountId: string): AccountSummaryStats => {
+    if (accountId === loadedAccountIdRef.current) {
+      return computeStatsForDataset({
+        settings,
+        priceListVersions,
+        activeVersionId,
+        orders,
+        purchases,
+        returns,
+        customers,
+        expenses,
+        investors,
+        distributions,
+        quotations,
+        stockAdjustments,
+        recoveries,
+      });
+    }
+    return computeStatsForDataset(loadAccountDatasetFromStorage(accountId));
+  };
+
+  const exportAccountBackupJson = (accountId: string): string => {
+    if (accountId === loadedAccountIdRef.current) {
+      return exportDatabaseJson();
+    }
+    const ds = loadAccountDatasetFromStorage(accountId);
+    return JSON.stringify(
+      {
+        ...ds,
+        exportedAt: new Date().toISOString(),
+        version: "2.4",
+      },
+      null,
+      2
+    );
+  };
+
+  const importBackupIntoAccount = (
+    accountId: string,
+    jsonStr: string
+  ): { success: boolean; error?: string } => {
     try {
-      localStorage.setItem(VERSIONS_KEY, JSON.stringify([INITIAL_PRICE_LIST_VERSION]));
-    } catch (e) {
-      console.error("Failed to reset price list versions in localStorage", e);
+      const parsed = JSON.parse(jsonStr);
+      if (!parsed || typeof parsed !== "object") {
+        return { success: false, error: "Invalid JSON backup file." };
+      }
+      if (accountId === loadedAccountIdRef.current) {
+        const ok = importDatabaseJson(jsonStr);
+        return ok ? { success: true } : { success: false, error: "Failed to restore backup." };
+      }
+
+      const currentDs = loadAccountDatasetFromStorage(accountId);
+      const updatedDs: AccountDataset = {
+        settings: parsed.settings ? { ...currentDs.settings, ...parsed.settings } : currentDs.settings,
+        priceListVersions:
+          Array.isArray(parsed.priceListVersions) && parsed.priceListVersions.length > 0
+            ? parsed.priceListVersions.map((v: PriceListVersion) => ({
+                ...v,
+                products: sanitizeProductsWithCodes(v.products || []),
+              }))
+            : currentDs.priceListVersions,
+        activeVersionId: parsed.activeVersionId || currentDs.activeVersionId,
+        orders: Array.isArray(parsed.orders) ? parsed.orders : currentDs.orders,
+        purchases: Array.isArray(parsed.purchases) ? parsed.purchases : currentDs.purchases,
+        returns: Array.isArray(parsed.returns) ? parsed.returns : currentDs.returns,
+        customers: Array.isArray(parsed.customers) ? parsed.customers : currentDs.customers,
+        expenses: Array.isArray(parsed.expenses) ? parsed.expenses : currentDs.expenses,
+        investors: Array.isArray(parsed.investors) ? parsed.investors : currentDs.investors,
+        distributions: Array.isArray(parsed.distributions) ? parsed.distributions : currentDs.distributions,
+        quotations: Array.isArray(parsed.quotations) ? parsed.quotations : currentDs.quotations,
+        stockAdjustments: Array.isArray(parsed.stockAdjustments) ? parsed.stockAdjustments : currentDs.stockAdjustments,
+        recoveries: Array.isArray(parsed.recoveries) ? parsed.recoveries : currentDs.recoveries,
+      };
+      if (
+        updatedDs.priceListVersions.length > 0 &&
+        !updatedDs.priceListVersions.some((v) => v.id === updatedDs.activeVersionId)
+      ) {
+        updatedDs.activeVersionId = updatedDs.priceListVersions[0].id;
+      }
+      writeAccountDatasetToStorage(accountId, updatedDs);
+      return { success: true };
+    } catch {
+      return { success: false, error: "Invalid JSON backup file." };
     }
   };
 
@@ -3288,6 +3899,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSelectedPreviewOrder,
         activeNavTab,
         setActiveNavTab,
+        accounts,
+        activeAccountId,
+        activeAccount,
+        switchAccount,
+        createAccount,
+        updateAccount,
+        deleteAccount,
+        getAccountSummaryStats,
+        exportAccountBackupJson,
+        importBackupIntoAccount,
       }}
     >
       {children}

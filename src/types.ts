@@ -473,4 +473,37 @@ export interface RecoveryRecord {
   updatedAt: string;
 }
 
+export type AccountBusinessType =
+  | "Distribution"
+  | "Pharmacy / Retail"
+  | "Warehouse / Inventory"
+  | "Wholesale Branch";
 
+export type NewAccountTemplateMode = "empty" | "catalog_only" | "clone_current";
+
+export interface DistributionAccount {
+  id: string;
+  name: string;
+  businessType: AccountBusinessType;
+  city?: string;
+  phone?: string;
+  address?: string;
+  salesman?: string;
+  notes?: string;
+  colorTag?: "blue" | "emerald" | "indigo" | "amber" | "slate";
+  isDefault?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AccountSummaryStats {
+  productCount: number;
+  inStockCount: number;
+  totalStockUnits: number;
+  ordersCount: number;
+  purchasesCount: number;
+  customersCount: number;
+  totalSalesAmount: number;
+  totalPendingDues: number;
+  pharmacyName: string;
+}

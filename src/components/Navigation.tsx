@@ -21,6 +21,10 @@ import {
   PanelLeftOpen,
   Search,
   HandCoins,
+  Building2,
+  ChevronDown,
+  Check,
+  Plus,
 } from "lucide-react";
 import { UniversalDocumentSearchModal } from "./UniversalDocumentSearchModal";
 
@@ -45,10 +49,16 @@ export const Navigation: React.FC<NavigationProps> = ({ children }) => {
     quotations,
     stockAdjustments,
     recoveries,
+    accounts,
+    activeAccountId,
+    activeAccount,
+    switchAccount,
   } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [docSearchOpen, setDocSearchOpen] = useState(false);
+  const [accountDropdownOpen, setAccountDropdownOpen] = useState(false);
+  const [mobileAccountDropdownOpen, setMobileAccountDropdownOpen] = useState(false);
 
   // Global Ctrl+K / Cmd+K listener to open universal document search
   useEffect(() => {
@@ -121,6 +131,7 @@ export const Navigation: React.FC<NavigationProps> = ({ children }) => {
       group: "System & Config",
       items: [
         { id: "dashboard", label: "Dashboard Overview", icon: LayoutDashboard },
+        { id: "accounts", label: "Accounts & Branches", icon: Building2, badge: accounts.length, badgeColor: "bg-blue-600 text-white" },
         { id: "pdf-templates", label: "PDF Templates", icon: FileText },
         { id: "settings", label: "System Settings", icon: Settings },
       ],
@@ -172,6 +183,8 @@ export const Navigation: React.FC<NavigationProps> = ({ children }) => {
         return "Sales Orders & Invoices History";
       case "pdf-templates":
         return "Invoice & PDF Templates";
+      case "accounts":
+        return "Accounts & Multi-Distribution Workspaces";
       case "settings":
         return "Pharmacy & System Settings";
       default:
@@ -228,6 +241,78 @@ export const Navigation: React.FC<NavigationProps> = ({ children }) => {
           >
             <PanelLeftClose className="w-5 h-5" />
           </button>
+        </div>
+
+        {/* Active Account / Distribution Switcher */}
+        <div className="px-3 py-2.5 border-b border-slate-700/80 bg-slate-900/25 relative shrink-0">
+          <button
+            type="button"
+            id="btn-desktop-account-switcher"
+            onClick={() => setAccountDropdownOpen((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 text-left transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Building2 className="w-4 h-4 text-blue-400 shrink-0" />
+              <div className="min-w-0">
+                <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block leading-none mb-0.5">
+                  Active Workspace
+                </span>
+                <span className="text-xs font-bold text-white truncate block">
+                  {activeAccount.name}
+                </span>
+              </div>
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                accountDropdownOpen ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+
+          {accountDropdownOpen && (
+            <div className="mt-1.5 bg-slate-900 border border-slate-700 rounded-xl shadow-xl overflow-hidden z-30">
+              <div className="max-h-48 overflow-y-auto divide-y divide-slate-800">
+                {accounts.map((acc) => {
+                  const isCurrent = acc.id === activeAccountId;
+                  return (
+                    <button
+                      key={acc.id}
+                      type="button"
+                      onClick={() => {
+                        switchAccount(acc.id);
+                        setAccountDropdownOpen(false);
+                      }}
+                      className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                        isCurrent
+                          ? "bg-blue-600/20 text-white font-semibold"
+                          : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate">{acc.name}</div>
+                        <div className="text-[10px] text-slate-400 truncate">
+                          {acc.businessType}
+                          {acc.city ? ` · ${acc.city}` : ""}
+                        </div>
+                      </div>
+                      {isCurrent && <Check className="w-3.5 h-3.5 text-blue-400 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountDropdownOpen(false);
+                  handleNavClick("accounts");
+                }}
+                className="w-full px-3 py-2 bg-slate-800/90 hover:bg-slate-800 border-t border-slate-700 text-[11px] font-semibold text-blue-300 hover:text-blue-200 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>Manage / Add Accounts</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Navigation Links (Scrollable with categorized groups) */}
@@ -331,6 +416,78 @@ export const Navigation: React.FC<NavigationProps> = ({ children }) => {
               >
                 <X className="w-5 h-5" />
               </button>
+            </div>
+
+            {/* Mobile Active Account / Distribution Switcher */}
+            <div className="px-3 py-2.5 border-b border-slate-700/80 bg-slate-900/25 shrink-0">
+              <button
+                type="button"
+                id="btn-mobile-account-switcher"
+                onClick={() => setMobileAccountDropdownOpen((prev) => !prev)}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Building2 className="w-4 h-4 text-blue-400 shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block leading-none mb-0.5">
+                      Active Workspace
+                    </span>
+                    <span className="text-xs font-bold text-white truncate block">
+                      {activeAccount.name}
+                    </span>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                    mobileAccountDropdownOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {mobileAccountDropdownOpen && (
+                <div className="mt-1.5 bg-slate-900 border border-slate-700 rounded-xl shadow-xl overflow-hidden">
+                  <div className="max-h-44 overflow-y-auto divide-y divide-slate-800">
+                    {accounts.map((acc) => {
+                      const isCurrent = acc.id === activeAccountId;
+                      return (
+                        <button
+                          key={acc.id}
+                          type="button"
+                          onClick={() => {
+                            switchAccount(acc.id);
+                            setMobileAccountDropdownOpen(false);
+                          }}
+                          className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                            isCurrent
+                              ? "bg-blue-600/20 text-white font-semibold"
+                              : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate">{acc.name}</div>
+                            <div className="text-[10px] text-slate-400 truncate">
+                              {acc.businessType}
+                              {acc.city ? ` · ${acc.city}` : ""}
+                            </div>
+                          </div>
+                          {isCurrent && <Check className="w-3.5 h-3.5 text-blue-400 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileAccountDropdownOpen(false);
+                      handleNavClick("accounts");
+                    }}
+                    className="w-full px-3 py-2 bg-slate-800/90 hover:bg-slate-800 border-t border-slate-700 text-[11px] font-semibold text-blue-300 hover:text-blue-200 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span>Manage / Add Accounts</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Quick Actions inside Drawer */}

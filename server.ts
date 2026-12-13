@@ -13,6 +13,7 @@ import {
   deletePurchaseAtomic,
   saveStockAdjustmentAtomic,
   deleteStockAdjustmentAtomic,
+  deleteAccountStoreAtomic,
   getStoreState,
   initStore,
 } from "./server/inventoryService.ts";
@@ -38,10 +39,17 @@ app.get("/api/health", (_req: Request, res: Response) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
 });
 
+const getRequestAccountId = (req: Request): string => {
+  const headerVal = req.headers["x-account-id"];
+  if (typeof headerVal === "string" && headerVal.trim()) return headerVal.trim();
+  if (typeof req.query.accountId === "string" && req.query.accountId.trim()) return req.query.accountId.trim();
+  return "acc-default";
+};
+
 // Real-Time Stock Inventory API
-app.get("/api/inventory/stock", (_req: Request, res: Response): void => {
+app.get("/api/inventory/stock", (req: Request, res: Response): void => {
   try {
-    const summaries = getStockSummaries();
+    const summaries = getStockSummaries(getRequestAccountId(req));
     res.json({ success: true, items: summaries });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -51,7 +59,7 @@ app.get("/api/inventory/stock", (_req: Request, res: Response): void => {
 app.get("/api/inventory/stock/:idOrName", (req: Request, res: Response): void => {
   try {
     const param = req.params.idOrName;
-    const stock = calculateItemStock(param, param);
+    const stock = calculateItemStock(param, param, undefined, undefined, getRequestAccountId(req));
     res.json({ success: true, stock });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -59,9 +67,9 @@ app.get("/api/inventory/stock/:idOrName", (req: Request, res: Response): void =>
 });
 
 // Orders (Sales) API with Backend Atomic Validation & Negative Stock Prevention
-app.get("/api/orders", (_req: Request, res: Response): void => {
+app.get("/api/orders", (req: Request, res: Response): void => {
   try {
-    const state = getStoreState();
+    const state = getStoreState(getRequestAccountId(req));
     res.json({ success: true, orders: state.orders });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -71,7 +79,7 @@ app.get("/api/orders", (_req: Request, res: Response): void => {
 app.post("/api/orders", async (req: Request, res: Response): Promise<void> => {
   try {
     const order = req.body;
-    const result = await saveOrderAtomic(order);
+    const result = await saveOrderAtomic(order, getRequestAccountId(req));
     res.json({ success: true, ...result });
   } catch (err: any) {
     // 400 Bad Request when stock is insufficient or item has no purchase records
@@ -82,7 +90,7 @@ app.post("/api/orders", async (req: Request, res: Response): Promise<void> => {
 app.put("/api/orders/:id", async (req: Request, res: Response): Promise<void> => {
   try {
     const order = { ...req.body, id: req.params.id };
-    const result = await saveOrderAtomic(order);
+    const result = await saveOrderAtomic(order, getRequestAccountId(req));
     res.json({ success: true, ...result });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err.message });
@@ -91,7 +99,7 @@ app.put("/api/orders/:id", async (req: Request, res: Response): Promise<void> =>
 
 app.delete("/api/orders/:id", async (req: Request, res: Response): Promise<void> => {
   try {
-    const result = await deleteOrderAtomic(req.params.id);
+    const result = await deleteOrderAtomic(req.params.id, getRequestAccountId(req));
     res.json({ success: true, ...result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -99,9 +107,9 @@ app.delete("/api/orders/:id", async (req: Request, res: Response): Promise<void>
 });
 
 // Purchases API with Immediate Inventory Increase
-app.get("/api/purchases", (_req: Request, res: Response): void => {
+app.get("/api/purchases", (req: Request, res: Response): void => {
   try {
-    const state = getStoreState();
+    const state = getStoreState(getRequestAccountId(req));
     res.json({ success: true, purchases: state.purchases });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -111,7 +119,7 @@ app.get("/api/purchases", (_req: Request, res: Response): void => {
 app.post("/api/purchases", async (req: Request, res: Response): Promise<void> => {
   try {
     const purchase = req.body;
-    const result = await savePurchaseAtomic(purchase);
+    const result = await savePurchaseAtomic(purchase, getRequestAccountId(req));
     res.json({ success: true, ...result });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err.message });
@@ -120,7 +128,7 @@ app.post("/api/purchases", async (req: Request, res: Response): Promise<void> =>
 
 app.delete("/api/purchases/:id", async (req: Request, res: Response): Promise<void> => {
   try {
-    const result = await deletePurchaseAtomic(req.params.id);
+    const result = await deletePurchaseAtomic(req.params.id, getRequestAccountId(req));
     res.json({ success: true, ...result });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err.message });
@@ -128,9 +136,9 @@ app.delete("/api/purchases/:id", async (req: Request, res: Response): Promise<vo
 });
 
 // Stock Adjustments API (Increase / Decrease Physical Inventory Reconciliation)
-app.get("/api/stock-adjustments", (_req: Request, res: Response): void => {
+app.get("/api/stock-adjustments", (req: Request, res: Response): void => {
   try {
-    const state = getStoreState();
+    const state = getStoreState(getRequestAccountId(req));
     res.json({ success: true, adjustments: state.stockAdjustments || [] });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -140,7 +148,7 @@ app.get("/api/stock-adjustments", (_req: Request, res: Response): void => {
 app.post("/api/stock-adjustments", async (req: Request, res: Response): Promise<void> => {
   try {
     const adjustment = req.body;
-    const result = await saveStockAdjustmentAtomic(adjustment);
+    const result = await saveStockAdjustmentAtomic(adjustment, getRequestAccountId(req));
     res.json({ success: true, ...result });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err.message });
@@ -149,8 +157,17 @@ app.post("/api/stock-adjustments", async (req: Request, res: Response): Promise<
 
 app.delete("/api/stock-adjustments/:id", async (req: Request, res: Response): Promise<void> => {
   try {
-    const result = await deleteStockAdjustmentAtomic(req.params.id);
+    const result = await deleteStockAdjustmentAtomic(req.params.id, getRequestAccountId(req));
     res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.delete("/api/accounts/:id", async (req: Request, res: Response): Promise<void> => {
+  try {
+    await deleteAccountStoreAtomic(req.params.id);
+    res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }

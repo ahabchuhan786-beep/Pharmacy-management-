@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { useApp } from "../context/AppContext";
 import { PharmacySettings } from "../types";
 import { ConfirmDeleteModal } from "./ConfirmDeleteModal";
@@ -37,10 +37,19 @@ export const SettingsView: React.FC = () => {
     stockAdjustments,
     recoveries,
     resetToDefaultCatalog,
+    importDatabaseJson,
+    activeAccountId,
+    activeAccount,
   } = useApp();
   const [form, setForm] = useState<PharmacySettings>({ ...settings });
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [backupStatus, setBackupStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
+
+  useEffect(() => {
+    setForm({ ...settings });
+    setSaveSuccess(false);
+    setBackupStatus(null);
+  }, [settings, activeAccountId]);
   const [logoError, setLogoError] = useState<string | null>(null);
   const [signatureError, setSignatureError] = useState<string | null>(null);
   const jsonFileInputRef = useRef<HTMLInputElement>(null);
@@ -228,7 +237,7 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  // Backup restore (all 13 app collections)
+  // Backup restore (scoped to active account)
   const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -236,64 +245,17 @@ export const SettingsView: React.FC = () => {
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
-        const json = JSON.parse(event.target?.result as string);
-        if (!json || typeof json !== "object") {
+        const rawText = event.target?.result as string;
+        const ok = importDatabaseJson(rawText);
+        if (!ok) {
           throw new Error("Invalid backup object");
         }
 
-        if (json.settings) {
-          localStorage.setItem("ak_pharmacy_settings_v1", JSON.stringify(json.settings));
-          setForm(json.settings);
-        }
-        if (Array.isArray(json.priceListVersions)) {
-          localStorage.setItem("ak_pharmacy_price_versions_v1", JSON.stringify(json.priceListVersions));
-          if (json.activeVersionId) {
-            localStorage.setItem("ak_pharmacy_active_version_v1", json.activeVersionId);
-          } else if (json.priceListVersions[0]?.id) {
-            localStorage.setItem("ak_pharmacy_active_version_v1", json.priceListVersions[0].id);
-          }
-        } else if (json.activeVersionId) {
-          localStorage.setItem("ak_pharmacy_active_version_v1", json.activeVersionId);
-        }
-        if (Array.isArray(json.orders)) {
-          localStorage.setItem("ak_pharmacy_orders_v1", JSON.stringify(json.orders));
-        }
-        if (Array.isArray(json.purchases)) {
-          localStorage.setItem("ak_pharmacy_purchases_v1", JSON.stringify(json.purchases));
-        }
-        if (Array.isArray(json.returns)) {
-          localStorage.setItem("ak_pharmacy_returns_v1", JSON.stringify(json.returns));
-        }
-        if (Array.isArray(json.customers)) {
-          localStorage.setItem("ak_pharmacy_customers_v1", JSON.stringify(json.customers));
-        }
-        if (Array.isArray(json.expenses)) {
-          localStorage.setItem("ak_pharmacy_expenses_v1", JSON.stringify(json.expenses));
-        }
-        if (Array.isArray(json.investors)) {
-          localStorage.setItem("ak_pharmacy_investors_v1", JSON.stringify(json.investors));
-        }
-        if (Array.isArray(json.distributions)) {
-          localStorage.setItem("ak_pharmacy_distributions_v1", JSON.stringify(json.distributions));
-        }
-        if (Array.isArray(json.quotations)) {
-          localStorage.setItem("ak_pharmacy_quotations_v1", JSON.stringify(json.quotations));
-        }
-        if (Array.isArray(json.stockAdjustments)) {
-          localStorage.setItem("ak_pharmacy_stock_adjustments_v1", JSON.stringify(json.stockAdjustments));
-        }
-        if (Array.isArray(json.recoveries)) {
-          localStorage.setItem("ak_pharmacy_recoveries_v1", JSON.stringify(json.recoveries));
-        }
-
-        localStorage.setItem("ak_pharmacy_db_initialized_v2", "true");
         setBackupStatus({
           type: "success",
-          message: "Full backup restored! Reloading PharmaFlow...",
+          message: `Full backup restored into "${activeAccount?.name || "Active Account"}"! All ledgers and inventory are now active.`,
         });
-        setTimeout(() => {
-          window.location.reload();
-        }, 1000);
+        setTimeout(() => setBackupStatus(null), 5000);
       } catch (err) {
         const isQuota =
           err instanceof DOMException &&

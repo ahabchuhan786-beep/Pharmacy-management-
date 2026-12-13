@@ -16,6 +16,7 @@ import { DailyRecoveryView } from "./components/DailyRecoveryView";
 import { OrdersHistoryView } from "./components/OrdersHistoryView";
 import { PdfTemplatesView } from "./components/PdfTemplatesView";
 import { SettingsView } from "./components/SettingsView";
+import { AccountsView } from "./components/AccountsView";
 import { OrderReviewModal } from "./components/OrderReviewModal";
 import { InvoicePreviewModal } from "./components/InvoicePreviewModal";
 import { OfflineIndicator } from "./components/OfflineIndicator";
@@ -87,6 +88,7 @@ const MainContent: React.FC = () => {
           {activeNavTab === "price-list" && <PriceListView />}
           {activeNavTab === "orders-history" && <OrdersHistoryView />}
           {activeNavTab === "pdf-templates" && <PdfTemplatesView />}
+          {activeNavTab === "accounts" && <AccountsView />}
           {activeNavTab === "settings" && <SettingsView />}
         </main>
       </Navigation>

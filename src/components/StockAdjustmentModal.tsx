@@ -50,6 +50,7 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
     saveStockAdjustment,
     generateNextAdjustmentNumber,
     settings,
+    activeAccountId,
   } = useApp();
 
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(preselectedProduct || null);
@@ -205,7 +206,10 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
     // Sync with backend API
     fetch("/api/stock-adjustments", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-account-id": activeAccountId,
+      },
       body: JSON.stringify(adjustmentRecord),
     }).catch((err) => console.warn("Backend stock adjustment notice:", err));
 

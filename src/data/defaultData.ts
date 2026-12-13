@@ -47,6 +47,18 @@ export const DEFAULT_SETTINGS: PharmacySettings = {
 
 export const INITIAL_PRODUCTS_V1: Product[] = [
   {
+    "name": "Hot and Cold water bottle",
+    "category": "General Supplies",
+    "price": 340,
+    "costPrice": 300,
+    "productCode": "PRD-113",
+    "id": "prod-1796813187372-ujbs",
+    "normalizedName": "hot and cold water bottle",
+    "sourcePriceListVersion": "Price List v1",
+    "createdAt": "2026-12-09T10:46:27.372Z",
+    "updatedAt": "2026-12-09T10:46:27.372Z"
+  },
+  {
     "name": "BP  cuff with bladder",
     "category": "General Supplies",
     "price": 300,
@@ -410,13 +422,13 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "name": "Crepe bandage 4 inch",
     "category": "General Supplies",
     "price": 65,
-    "costPrice": 5,
+    "costPrice": 58,
     "productCode": "PRD-082",
     "id": "prod-1794933875291-5txl",
     "normalizedName": "crepe bandage 4 inch",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-11-17T16:44:35.291Z",
-    "updatedAt": "2026-11-17T16:44:35.291Z"
+    "updatedAt": "2026-12-11T13:14:25.329Z"
   },
   {
     "name": "Hearing Aid",
@@ -666,9 +678,9 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "normalizedName": "nebulizer mask",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-09-24T19:32:10.731Z",
-    "updatedAt": "2026-09-24T19:32:10.731Z",
+    "updatedAt": "2026-12-11T13:14:25.329Z",
     "productCode": "PRD-019",
-    "costPrice": 113
+    "costPrice": 130
   },
   {
     "name": "BP believia",
@@ -755,14 +767,14 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "costPrice": 62
   },
   {
-    "name": "Hot and Cold Water Bottle",
+    "name": "Hot Water Bottle with cover",
     "category": "General Supplies",
     "price": 380,
     "id": "prod-1790277900546-zsld",
-    "normalizedName": "hot and cold water bottle",
+    "normalizedName": "hot water bottle with cover",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-09-24T19:25:00.546Z",
-    "updatedAt": "2026-09-24T19:25:00.546Z",
+    "updatedAt": "2026-12-09T10:45:01.430Z",
     "productCode": "PRD-027",
     "costPrice": 296
   },
@@ -1038,9 +1050,9 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "normalizedName": "ortho life lumbo sacral xl",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-09-21T10:46:53.094Z",
-    "updatedAt": "2026-11-29T14:32:18.342Z",
+    "updatedAt": "2026-12-11T13:14:25.329Z",
     "productCode": "PRD-050",
-    "costPrice": 569
+    "costPrice": 680
   },
   {
     "name": "Ortho life lumbo sacral M",
@@ -1050,9 +1062,9 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "normalizedName": "ortho life lumbo sacral m",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-09-21T10:46:39.928Z",
-    "updatedAt": "2026-11-29T14:33:39.287Z",
+    "updatedAt": "2026-12-11T13:14:25.329Z",
     "productCode": "PRD-051",
-    "costPrice": 569
+    "costPrice": 680
   },
   {
     "name": "Ortho life lumbo sacral L",
@@ -1062,9 +1074,9 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "normalizedName": "ortho life lumbo sacral l",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-09-21T10:46:27.528Z",
-    "updatedAt": "2026-11-29T14:32:27.091Z",
+    "updatedAt": "2026-12-11T13:14:25.329Z",
     "productCode": "PRD-052",
-    "costPrice": 569
+    "costPrice": 680
   },
   {
     "name": "Ortho life abdominal belt XL",
@@ -1074,9 +1086,9 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "normalizedName": "ortho life abdominal belt xl",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-09-21T10:45:34.422Z",
-    "updatedAt": "2026-11-29T14:33:02.787Z",
+    "updatedAt": "2026-12-11T13:14:25.329Z",
     "productCode": "PRD-053",
-    "costPrice": 429
+    "costPrice": 490
   },
   {
     "name": "Ortho life Abdominal Belt L",
@@ -1086,9 +1098,9 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "normalizedName": "ortho life abdominal belt l",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-09-21T10:42:06.575Z",
-    "updatedAt": "2026-11-29T14:33:08.970Z",
+    "updatedAt": "2026-12-11T13:14:25.329Z",
     "productCode": "PRD-054",
-    "costPrice": 429
+    "costPrice": 490
   },
   {
     "name": "Ortho life Abdominal Belt M",
@@ -1683,12 +1695,12 @@ export const INITIAL_PRODUCTS_V1: Product[] = [
     "name": "Alcohol Swabs",
     "normalizedName": "alcohol swabs",
     "category": "Disposables & Prep",
-    "price": 210,
+    "price": 280,
     "productCode": "ALC-001",
     "sourcePriceListVersion": "Price List v1",
     "createdAt": "2026-08-01T08:00:00.000Z",
-    "updatedAt": "2026-08-01T08:00:00.000Z",
-    "costPrice": 164
+    "updatedAt": "2026-12-12T11:28:08.152Z",
+    "costPrice": 240
   },
   {
     "id": "prod-v1-26",
@@ -1772,13 +1784,126 @@ export const INITIAL_PRICE_LIST_VERSION: PriceListVersion = {
   "effectiveDate": "2026-08-01",
   "isCurrent": true,
   "sourceFileName": "AK_Pharmacy_Master_PriceList_2026.pdf",
-  "itemCount": 143,
-  "notes": "Master baseline inventory list extracted from AK Pharmacy catalog."
+  "itemCount": 144,
+  "notes": "Master baseline inventory list extracted from AK Pharmacy catalog.",
+  "products": []
 },
+  itemCount: INITIAL_PRODUCTS_V1.length,
   products: INITIAL_PRODUCTS_V1,
 };
 
 export const INITIAL_PURCHASES: PurchaseOrder[] = [
+  {
+    "id": "pur-1796998478583-pu65",
+    "purchaseNumber": "PUR-2026-0006",
+    "supplierInvoiceNo": "QT-QT-2026-0008",
+    "supplierName": "Nafess Pharmacy",
+    "supplierPhone": "",
+    "supplierAddress": "",
+    "purchaseDate": "2026-12-11",
+    "paymentStatus": "Paid",
+    "paymentMethod": "Cash",
+    "items": [
+      {
+        "id": "pitm-1796998473846-0-zwi",
+        "productId": "prod-1789987613094-dp4y",
+        "productName": "Ortho life lumbo sacral XL",
+        "category": "General Supplies",
+        "batch": "",
+        "exp": "",
+        "costRate": 680,
+        "salePrice": 730,
+        "quantity": 3,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 2040
+      },
+      {
+        "id": "pitm-1796998473846-1-7ql",
+        "productId": "prod-1789987534422-kbw5",
+        "productName": "Ortho life abdominal belt XL",
+        "category": "General Supplies",
+        "batch": "",
+        "exp": "",
+        "costRate": 490,
+        "salePrice": 550,
+        "quantity": 2,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 980
+      },
+      {
+        "id": "pitm-1796998473847-2-r7m",
+        "productId": "prod-1795941574033-imk0",
+        "productName": "Ortho life Brace Free size",
+        "category": "General Supplies",
+        "batch": "",
+        "exp": "",
+        "costRate": 160,
+        "salePrice": 180,
+        "quantity": 4,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 640
+      },
+      {
+        "id": "pitm-1796998473847-3-hdl",
+        "productId": "prod-v1-25",
+        "productName": "Alcohol Swabs",
+        "category": "Disposables & Prep",
+        "batch": "",
+        "exp": "",
+        "costRate": 240,
+        "salePrice": 210,
+        "quantity": 1,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 240
+      },
+      {
+        "id": "pitm-1796998473847-4-mkl",
+        "productId": "prod-1790278330731-z3vo",
+        "productName": "Nebulizer mask",
+        "category": "General Supplies",
+        "batch": "",
+        "exp": "",
+        "costRate": 130,
+        "salePrice": 145,
+        "quantity": 20,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 2600
+      },
+      {
+        "id": "pitm-1796998473847-5-7z2",
+        "productId": "prod-1794933875291-5txl",
+        "productName": "Crepe bandage 4 inch",
+        "category": "General Supplies",
+        "batch": "",
+        "exp": "",
+        "costRate": 58,
+        "salePrice": 65,
+        "quantity": 12,
+        "bon": 0,
+        "discPercent": 0,
+        "taxPercent": 0,
+        "amount": 696
+      }
+    ],
+    "subtotal": 7196,
+    "discount": 0,
+    "tax": 0,
+    "grandTotal": 7196,
+    "notes": "Purchase created from Quotation #QT-2026-0008",
+    "receivedBy": "Husnain",
+    "createdAt": "2026-12-11T14:14:38.583Z",
+    "updatedAt": "2026-12-11T14:14:38.585Z"
+  },
   {
     "id": "pur-1796573088718",
     "purchaseNumber": "PUR-2026-0005",
@@ -2355,11 +2480,146 @@ export const INITIAL_CUSTOMERS: Customer[] = [
     "licenseNo": "",
     "ntn": "",
     "createdAt": "2026-11-19T11:10:20.988Z",
-    "updatedAt": "2026-12-06T16:26:57.165Z"
+    "updatedAt": "2026-12-11T14:21:56.927Z"
   }
 ];
 
 export const INITIAL_ORDERS: Order[] = [
+  {
+    "id": "ord-1796998916923-bji9gl",
+    "orderNumber": "ORD-2026-0024",
+    "customerName": "Nafess Pharmacy",
+    "customerCode": "CUST-001",
+    "customerAddress": "",
+    "customerCity": "Sahiwal",
+    "customerPhone": "",
+    "customerLicenseNo": "",
+    "customerNtn": "",
+    "orderDate": "2026-12-11",
+    "salesman": "Husnain",
+    "summaryNo": "",
+    "notes": "",
+    "items": [
+      {
+        "id": "item-1796998762406-rmvv",
+        "productId": "prod-1789987326575-n6my",
+        "productName": "Ortho life Abdominal Belt L",
+        "quantity": 1,
+        "rate": 550,
+        "amount": 550,
+        "batch": "",
+        "exp": "",
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "item-1796998766464-nps8",
+        "productId": "prod-1789987534422-kbw5",
+        "productName": "Ortho life abdominal belt XL",
+        "quantity": 1,
+        "rate": 550,
+        "amount": 550,
+        "batch": "",
+        "exp": "",
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "item-1796998782580-q63k",
+        "productId": "prod-1789987613094-dp4y",
+        "productName": "Ortho life lumbo sacral XL",
+        "quantity": 3,
+        "rate": 730,
+        "amount": 2190,
+        "batch": "",
+        "exp": "",
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "item-1796998793000-shxa",
+        "productId": "prod-v1-25",
+        "productName": "Alcohol Swabs",
+        "quantity": 1,
+        "rate": 260,
+        "amount": 260,
+        "batch": "",
+        "exp": "",
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "item-1796998809476-4rp6",
+        "productId": "prod-1795941574033-imk0",
+        "productName": "Ortho life Brace Free size",
+        "quantity": 4,
+        "rate": 180,
+        "amount": 720,
+        "batch": "",
+        "exp": "",
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "item-1796998838098-0zip",
+        "productId": "prod-1790278330731-z3vo",
+        "productName": "Nebulizer mask",
+        "quantity": 20,
+        "rate": 145,
+        "amount": 2900,
+        "batch": "",
+        "exp": "",
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "item-1796998907606-3b31",
+        "productId": "prod-1794933875291-5txl",
+        "productName": "Crepe bandage 4 inch",
+        "quantity": 12,
+        "rate": 65,
+        "amount": 780,
+        "batch": "",
+        "exp": "",
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      }
+    ],
+    "subtotal": 7950,
+    "discount": 0,
+    "tax": 0,
+    "advanceTax": 0,
+    "grandTotal": 7950,
+    "grandTotalInWords": "Rupee Seven Thousand Nine Hundred Fifty",
+    "paidAmount": 0,
+    "pendingAmount": 7950,
+    "previousPendingAmount": 0,
+    "carriedLedgerPending": 0,
+    "paymentStatus": "Unpaid",
+    "paymentMethod": "Cash",
+    "dueDate": "",
+    "paymentNotes": "",
+    "priceListVersion": "Price List v1",
+    "pdfTemplate": "nafees_ak",
+    "status": "Generated",
+    "createdAt": "2026-12-11T13:55:21.871Z",
+    "updatedAt": "2026-12-11T14:21:56.923Z",
+    "totalPayable": 7950
+  },
   {
     "id": "ord-1796574417161-a0q502",
     "orderNumber": "ORD-2026-0022",
@@ -3498,6 +3758,129 @@ export const INITIAL_INVESTORS: Investor[] = [
 export const INITIAL_DISTRIBUTIONS: MonthlyProfitDistribution[] = [];
 
 export const INITIAL_QUOTATIONS: Quotation[] = [
+  {
+    "id": "quot-1796997792952-oakz",
+    "quotationNumber": "QT-2026-0008",
+    "customerName": "Nafess Pharmacy",
+    "customerCode": "CUST-001",
+    "customerCity": "Sahiwal",
+    "quotationDate": "2026-12-11",
+    "validUntil": "2026-12-26",
+    "quotationRateType": "sell_rate",
+    "salesman": "Husnain",
+    "subject": "Wholesale Price Quotation for Surgical & Hospital Supplies",
+    "termsConditions": "1. Rates quoted are valid for 15 calendar days from the quotation date.\n2. Genuine medical-grade supplies with replacement warranty.\n3. Free door delivery at customer facility within 24 hours of purchase order.\n4. Payment terms: 100% advance or 15 days credit upon invoice submission.",
+    "items": [
+      {
+        "id": "qi-1796997521756-n42y",
+        "productId": "prod-1789987613094-dp4y",
+        "productCode": "PRD-050",
+        "productName": "Ortho life lumbo sacral XL",
+        "category": "General Supplies",
+        "quantity": 3,
+        "rate": 730,
+        "costRate": 680,
+        "sellRate": 730,
+        "amount": 2190,
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "qi-1796997531689-rc9l",
+        "productId": "prod-1789987534422-kbw5",
+        "productCode": "PRD-053",
+        "productName": "Ortho life abdominal belt XL",
+        "category": "General Supplies",
+        "quantity": 2,
+        "rate": 550,
+        "costRate": 490,
+        "sellRate": 550,
+        "amount": 1100,
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "qi-1796997612407-91qe",
+        "productId": "prod-1795941574033-imk0",
+        "productCode": "PRD-109",
+        "productName": "Ortho life Brace Free size",
+        "category": "General Supplies",
+        "quantity": 4,
+        "rate": 180,
+        "costRate": 160,
+        "sellRate": 180,
+        "amount": 720,
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "qi-1796997622464-jmxl",
+        "productId": "prod-v1-25",
+        "productCode": "ALC-001",
+        "productName": "Alcohol Swabs",
+        "category": "Disposables & Prep",
+        "quantity": 1,
+        "rate": 250,
+        "costRate": 240,
+        "sellRate": 210,
+        "amount": 250,
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "qi-1796997631755-8z9p",
+        "productId": "prod-1790278330731-z3vo",
+        "productCode": "PRD-019",
+        "productName": "Nebulizer mask",
+        "category": "General Supplies",
+        "quantity": 20,
+        "rate": 145,
+        "costRate": 130,
+        "sellRate": 145,
+        "amount": 2900,
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      },
+      {
+        "id": "qi-1796997669723-71xo",
+        "productId": "prod-1794933875291-5txl",
+        "productCode": "PRD-082",
+        "productName": "Crepe bandage 4 inch",
+        "category": "General Supplies",
+        "quantity": 12,
+        "rate": 65,
+        "costRate": 58,
+        "sellRate": 65,
+        "amount": 780,
+        "bon": 0,
+        "disc1": 0,
+        "disc2": 0,
+        "sTax": 0
+      }
+    ],
+    "subtotal": 7940,
+    "discount": 0,
+    "tax": 0,
+    "advanceTax": 0,
+    "grandTotal": 7940,
+    "grandTotalInWords": "Rupee Seven Thousand Nine Hundred Forty",
+    "status": "Converted to Purchase",
+    "convertedPurchaseId": "pur-1796998478583-pu65",
+    "convertedPurchaseNumber": "PUR-2026-0006",
+    "convertedPurchaseAt": "2026-12-11T14:14:38.583Z",
+    "createdAt": "2026-12-11T14:03:12.952Z",
+    "updatedAt": "2026-12-11T14:14:38.583Z"
+  },
   {
     "id": "quot-1796397814315-txy5",
     "quotationNumber": "QT-2026-0007",
@@ -4815,9 +5198,51 @@ export const INITIAL_QUOTATIONS: Quotation[] = [
   }
 ];
 
-export const INITIAL_STOCK_ADJUSTMENTS: StockAdjustment[] = [];
+export const INITIAL_STOCK_ADJUSTMENTS: StockAdjustment[] = [
+  {
+    "id": "adj-1797074940135-sv71",
+    "adjustmentNumber": "ADJ-2026-0001",
+    "date": "2026-12-12",
+    "productId": "prod-1789987534422-kbw5",
+    "productName": "Ortho life abdominal belt XL",
+    "productCode": "PRD-053",
+    "category": "General Supplies",
+    "type": "Decrease",
+    "quantity": 1,
+    "previousStock": 1,
+    "newStock": 0,
+    "unitCost": 490,
+    "totalValue": 490,
+    "reason": "Damaged / Broken in Store",
+    "adjustedBy": "Husnain",
+    "createdAt": "2026-12-12T11:29:00.136Z",
+    "updatedAt": "2026-12-12T11:29:00.136Z"
+  }
+];
 
 export const INITIAL_RECOVERIES: RecoveryRecord[] = [
+  {
+    "id": "rcv-1797074285534-xhb3",
+    "receiptNumber": "RCV-2026-0029",
+    "recoveryDate": "2026-12-12",
+    "recoveryTime": "04:18 PM",
+    "customerId": "cust-1795089157135",
+    "customerName": "Al shifa pharmacy",
+    "customerCode": "CUST-002",
+    "customerPhone": "",
+    "customerAddress": "",
+    "customerCity": "Sahiwal",
+    "previousDue": 9500,
+    "recoveredAmount": 2000,
+    "discountOrAdjustment": 0,
+    "remainingDue": 7500,
+    "paymentMethod": "Cash",
+    "collectedBy": "Husnain",
+    "amountInWords": "Rupee Two Thousand",
+    "createdAt": "2026-12-12T11:18:05.534Z",
+    "updatedAt": "2026-12-12T11:18:05.540Z",
+    "appliedOrderDeductions": []
+  },
   {
     "id": "rcv-1796582625940-2883",
     "receiptNumber": "RCV-2026-0028",

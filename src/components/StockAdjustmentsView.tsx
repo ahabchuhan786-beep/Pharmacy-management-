@@ -37,6 +37,7 @@ export const StockAdjustmentsView: React.FC = () => {
     currentProducts,
     getItemAvailableStock,
     settings,
+    activeAccountId,
   } = useApp();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -139,7 +140,10 @@ export const StockAdjustmentsView: React.FC = () => {
       itemDescription: `${adj.productName} — ${adj.type === "Increase" ? "+" : "-"}${adj.quantity} units (${adj.reason})`,
       onConfirm: () => {
         deleteStockAdjustment(adj.id, false);
-        fetch(`/api/stock-adjustments/${adj.id}`, { method: "DELETE" }).catch(() => {});
+        fetch(`/api/stock-adjustments/${adj.id}`, {
+          method: "DELETE",
+          headers: { "x-account-id": activeAccountId },
+        }).catch(() => {});
         setSelectedIds((prev) => prev.filter((i) => i !== adj.id));
         setConfirmDelete(null);
       },
@@ -155,7 +159,10 @@ export const StockAdjustmentsView: React.FC = () => {
       onConfirm: () => {
         deleteMultipleStockAdjustments(selectedIds, false);
         selectedIds.forEach((id) => {
-          fetch(`/api/stock-adjustments/${id}`, { method: "DELETE" }).catch(() => {});
+          fetch(`/api/stock-adjustments/${id}`, {
+            method: "DELETE",
+            headers: { "x-account-id": activeAccountId },
+          }).catch(() => {});
         });
         setSelectedIds([]);
         setConfirmDelete(null);
