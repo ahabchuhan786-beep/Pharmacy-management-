@@ -728,9 +728,9 @@ export const SettingsView: React.FC = () => {
             onClick={() => {
               setConfirmDeleteModal({
                 isOpen: true,
-                title: "Reset to Baseline Surgical Catalog",
-                message: "Are you sure you want to reset the price list to the default 91-item surgical catalog? This will restore original master rates.",
-                confirmButtonText: "Yes, Reset Catalog",
+                title: "Reset Catalog to 0 Items",
+                message: "Are you sure you want to clear the master price list to 0 items? You can add new products or upload a fresh price list anytime.",
+                confirmButtonText: "Yes, Reset to 0 Items",
                 onConfirm: () => {
                   resetToDefaultCatalog();
                   setConfirmDeleteModal(null);
@@ -741,10 +741,10 @@ export const SettingsView: React.FC = () => {
           >
             <div className="flex items-center gap-2 text-red-700 font-bold text-xs">
               <RefreshCw className="w-4 h-4" />
-              <span>Reset to Seed Catalog</span>
+              <span>Reset Catalog (0 Items)</span>
             </div>
             <p className="text-[11px] text-red-600">
-              Restores baseline 91 medical supplies & initial price list v1.
+              Clears the master product catalog to 0 items for a fresh start.
             </p>
           </button>
         </div>

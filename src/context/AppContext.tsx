@@ -186,7 +186,9 @@ interface AppContextType {
   deleteQuotation: (quotationId: string) => void;
   deleteMultipleQuotations: (quotationIds: string[]) => void;
   generateNextQuotationNumber: () => string;
-  convertQuotationToOrder: (quotationId: string) => { success: boolean; orderId?: string; error?: string };
+  convertQuotationToOrder: (
+    quotationId: string
+  ) => { success: boolean; orderId?: string; orderNumber?: string; order?: Order; error?: string };
   convertQuotationToPurchase: (
     quotationId: string,
     options?: {
@@ -543,8 +545,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          const hasDefault = parsed.some((a) => a.id === DEFAULT_ACCOUNT_ID);
-          return hasDefault ? parsed : [buildDefaultAccountRecord(), ...parsed];
+          return parsed;
         }
       }
     } catch {
@@ -625,6 +626,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   activeVersionIdRef.current = activeVersionId;
   const purchasesRef = useRef<PurchaseOrder[]>(purchases);
   purchasesRef.current = purchases;
+  const ordersRef = useRef<Order[]>(orders);
+  ordersRef.current = orders;
   const quotationsRef = useRef<Quotation[]>(quotations);
   quotationsRef.current = quotations;
   const returnsRef = useRef<ReturnRecord[]>(returns);
@@ -876,8 +879,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Active Products helper
   const currentActiveVersion = priceListVersions.find((v) => v.id === activeVersionId) || priceListVersions[0];
-  const currentProducts =
-    currentActiveVersion?.products || (activeAccountId === DEFAULT_ACCOUNT_ID ? INITIAL_PRODUCTS_V1 : []);
+  const currentProducts = currentActiveVersion?.products ?? [];
 
   // Add new version of price list
   const saveNewPriceListVersion = (
@@ -931,7 +933,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       productCode: finalCode,
       id: `prod-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       normalizedName: productData.name.toLowerCase().trim(),
-      sourcePriceListVersion: currentActiveVersion.versionName,
+      sourcePriceListVersion: currentActiveVersion?.versionName || "Price List v1",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -1096,115 +1098,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return true;
     }
-    return false;
   };
-
-  // Backfill any previously saved purchased/adjusted custom items missing from master product list
-  useEffect(() => {
-    const versionsSnapshot = priceListVersionsRef.current;
-    const activeVer =
-      versionsSnapshot.find((v) => v.id === activeVersionId) || versionsSnapshot[0];
-    if (!activeVer) return;
-
-    const existingProds = activeVer.products || [];
-    const existingIds = new Set(existingProds.map((p) => p.id));
-    const existingNorms = new Set(existingProds.map((p) => normalizeStockKey(p.name)));
-    const addedProducts: Product[] = [];
-    const nowIso = new Date().toISOString();
-
-    purchases.forEach((pur) => {
-      (pur.items || []).forEach((item) => {
-        const norm = normalizeStockKey(item.productName);
-        if (!norm) return;
-        const alreadyInCatalog =
-          existingNorms.has(norm) ||
-          (item.productId && !item.productId.startsWith("prod-custom-") && existingIds.has(item.productId));
-        if (!alreadyInCatalog) {
-          const costVal = Math.max(0, Number(item.costRate) || 0);
-          const saleVal =
-            Number(item.salePrice) > 0
-              ? Number(item.salePrice)
-              : costVal > 0
-              ? Math.round(costVal / 0.78)
-              : 0;
-          const newId =
-            item.productId && !item.productId.startsWith("prod-custom-") && !existingIds.has(item.productId)
-              ? item.productId
-              : `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-          const code = generateNextProductCode([...existingProds, ...addedProducts], item.category || "General Supplies");
-          const newProd: Product = {
-            id: newId,
-            name: (item.productName || "").trim(),
-            normalizedName: norm,
-            category: (item.category || "General Supplies").trim(),
-            price: saleVal,
-            costPrice: costVal,
-            productCode: code,
-            sourcePriceListVersion: activeVer.versionName,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-          addedProducts.push(newProd);
-          existingIds.add(newId);
-          existingNorms.add(norm);
-        }
-      });
-    });
-
-    stockAdjustments.forEach((adj) => {
-      if (adj.type !== "Increase") return;
-      const norm = normalizeStockKey(adj.productName);
-      if (!norm) return;
-      const alreadyInCatalog =
-        existingNorms.has(norm) ||
-        (adj.productId && !adj.productId.startsWith("prod-custom-") && existingIds.has(adj.productId));
-      if (!alreadyInCatalog) {
-        const costVal = Math.max(0, Number(adj.unitCost) || 0);
-        const saleVal = costVal > 0 ? Math.round(costVal / 0.78) : 0;
-        const newId =
-          adj.productId && !adj.productId.startsWith("prod-custom-") && !existingIds.has(adj.productId)
-            ? adj.productId
-            : `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        const code = generateNextProductCode([...existingProds, ...addedProducts], adj.category || "General Supplies");
-        const newProd: Product = {
-          id: newId,
-          name: (adj.productName || "").trim(),
-          normalizedName: norm,
-          category: (adj.category || "General Supplies").trim(),
-          price: saleVal,
-          costPrice: costVal,
-          productCode: adj.productCode || code,
-          sourcePriceListVersion: activeVer.versionName,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-        addedProducts.push(newProd);
-        existingIds.add(newId);
-        existingNorms.add(norm);
-      }
-    });
-
-    if (addedProducts.length > 0) {
-      setPriceListVersions((prev) => {
-        const targetVerId = prev.some((v) => v.id === activeVer.id) ? activeVer.id : prev[0]?.id;
-        return prev.map((ver) => {
-          if (ver.id !== targetVerId) return ver;
-          const prevIds = new Set(ver.products.map((p) => p.id));
-          const prevNorms = new Set(ver.products.map((p) => normalizeStockKey(p.name)));
-          const uniqueToAdd = addedProducts.filter(
-            (ap) => !prevIds.has(ap.id) && !prevNorms.has(normalizeStockKey(ap.name))
-          );
-          if (uniqueToAdd.length === 0) return ver;
-          const updatedProds = [...uniqueToAdd, ...ver.products];
-          return {
-            ...ver,
-            itemCount: updatedProds.length,
-            products: updatedProds,
-          };
-        });
-      });
-    }
-  }, [purchases, stockAdjustments, activeVersionId]);
 
   // Calculate precise available stock for any item
   const getItemAvailableStock = (
@@ -1227,7 +1121,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // 1. Total purchased
     let totalPurchased = 0;
-    purchases.forEach((pur) => {
+    purchasesRef.current.forEach((pur) => {
       pur.items.forEach((item) => {
         if (isSameStockItem(productId, normName, item.productId, item.productName)) {
           totalPurchased += (Number(item.quantity) || 0) + (Number(item.bon) || 0);
@@ -1237,7 +1131,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // 2. Total sold
     let totalSold = 0;
-    orders.forEach((ord) => {
+    ordersRef.current.forEach((ord) => {
       if (excludeOrderId && ord.id === excludeOrderId) return;
       ord.items.forEach((item) => {
         if (isSameStockItem(productId, normName, item.productId, item.productName)) {
@@ -1249,7 +1143,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // 3. Returns adjustment
     let totalSaleReturns = 0;
     let totalPurchaseReturns = 0;
-    returns.forEach((ret) => {
+    returnsRef.current.forEach((ret) => {
       ret.items.forEach((item) => {
         if (isSameStockItem(productId, normName, item.productId, item.productName)) {
           const qty = Number(item.quantity) || 0;
@@ -1265,7 +1159,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // 4. Stock Adjustments (+ increases, - decreases)
     let totalAdjustedIncrease = 0;
     let totalAdjustedDecrease = 0;
-    stockAdjustments.forEach((adj) => {
+    stockAdjustmentsRef.current.forEach((adj) => {
       if (isSameStockItem(productId, normName, adj.productId, adj.productName)) {
         const qty = Number(adj.quantity) || 0;
         if (adj.type === "Increase") {
@@ -1491,7 +1385,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const orderToProcess: Order = {
       ...finalOrder,
       id: persistentId,
-      orderNumber: finalOrder.orderNumber || generateNextOrderNumber(orders),
+      orderNumber: finalOrder.orderNumber || generateNextOrderNumber(ordersRef.current),
     };
 
     const recalculated = recalculateOrder(orderToProcess);
@@ -1545,12 +1439,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       body: JSON.stringify(recalculated),
     }).catch((err) => console.warn("Backend order sync notice:", err));
 
-    const existingIdx = orders.findIndex((o) => o.id === recalculated.id);
+    const existingIdx = ordersRef.current.findIndex((o) => o.id === recalculated.id);
     const updatedOrdersList =
       existingIdx >= 0
-        ? orders.map((o, i) => (i === existingIdx ? recalculated : o))
-        : [recalculated, ...orders];
+        ? ordersRef.current.map((o, i) => (i === existingIdx ? recalculated : o))
+        : [recalculated, ...ordersRef.current];
 
+    ordersRef.current = updatedOrdersList;
     setOrders(updatedOrdersList);
 
     // Reset draft order immediately with updated ordersSnapshot so next invoice gets next sequential #
@@ -1975,7 +1870,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     fetch(`/api/orders/${orderId}`, { method: "DELETE", headers: getApiHeaders(false) }).catch((err) =>
       console.warn("Backend delete order notice:", err)
     );
-    setOrders((prev) => prev.filter((o) => o.id !== orderId));
+    ordersRef.current = ordersRef.current.filter((o) => o.id !== orderId);
+    setOrders(ordersRef.current);
   };
 
   const deleteMultipleOrders = (orderIds: string[]) => {
@@ -1984,7 +1880,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.warn("Backend delete order notice:", err)
       );
     });
-    setOrders((prev) => prev.filter((o) => !orderIds.includes(o.id)));
+    const idSet = new Set(orderIds);
+    ordersRef.current = ordersRef.current.filter((o) => !idSet.has(o.id));
+    setOrders(ordersRef.current);
   };
 
   // Save Purchase (Immediately links/creates catalog products & increases available stock in real time!)
@@ -2445,27 +2343,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Quotation Management (Estimates & Proforma Invoices)
   const saveQuotation = (quotation: Quotation) => {
-    setQuotations((prev) => {
-      const idx = prev.findIndex((q) => q.id === quotation.id);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = { ...quotation, updatedAt: new Date().toISOString() };
-        return copy;
-      }
-      return [quotation, ...prev];
-    });
+    const idx = quotationsRef.current.findIndex((q) => q.id === quotation.id);
+    const nextList =
+      idx >= 0
+        ? quotationsRef.current.map((q, i) =>
+            i === idx ? { ...quotation, updatedAt: new Date().toISOString() } : q
+          )
+        : [quotation, ...quotationsRef.current];
+    quotationsRef.current = nextList;
+    setQuotations(nextList);
   };
 
   const deleteQuotation = (quotationId: string) => {
-    setQuotations((prev) => prev.filter((q) => q.id !== quotationId));
+    quotationsRef.current = quotationsRef.current.filter((q) => q.id !== quotationId);
+    setQuotations(quotationsRef.current);
   };
 
   const deleteMultipleQuotations = (quotationIds: string[]) => {
-    setQuotations((prev) => prev.filter((q) => !quotationIds.includes(q.id)));
+    const idSet = new Set(quotationIds);
+    quotationsRef.current = quotationsRef.current.filter((q) => !idSet.has(q.id));
+    setQuotations(quotationsRef.current);
   };
 
   const duplicateQuotation = (quotationId: string) => {
-    const source = quotations.find((q) => q.id === quotationId);
+    const source = quotationsRef.current.find((q) => q.id === quotationId);
     if (!source) return;
 
     const newQuotation: Quotation = {
@@ -2477,16 +2378,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: "Draft",
       convertedOrderId: undefined,
       convertedAt: undefined,
+      convertedPurchaseId: undefined,
+      convertedPurchaseNumber: undefined,
+      convertedPurchaseAt: undefined,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    setQuotations((prev) => [newQuotation, ...prev]);
+    quotationsRef.current = [newQuotation, ...quotationsRef.current];
+    setQuotations(quotationsRef.current);
   };
 
   const convertQuotationToOrder = (
     quotationId: string
-  ): { success: boolean; orderId?: string; error?: string } => {
-    const quot = quotations.find((q) => q.id === quotationId);
+  ): { success: boolean; orderId?: string; orderNumber?: string; order?: Order; error?: string } => {
+    const quot = quotationsRef.current.find((q) => q.id === quotationId);
     if (!quot) return { success: false, error: "Quotation not found" };
 
     if (quot.items.length === 0) {
@@ -2515,13 +2420,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         success: false,
         error: `Insufficient stock to convert this quotation into a live sales order:\n\n${shortages.join(
           "\n"
-        )}\n\nPlease purchase required inventory via Purchases first, or load into draft to adjust item quantities.`,
+        )}\n\nPlease purchase required inventory via Purchases (or Convert to Purchase first), or load into draft to adjust quantities.`,
       };
     }
 
     // 2. Build the live Order
+    const nowIso = new Date().toISOString();
     const newOrderId = `ord-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
-    const newOrderNumber = generateNextOrderNumber(orders);
+    const newOrderNumber = generateNextOrderNumber(ordersRef.current);
 
     const orderItems: OrderItem[] = quot.items.map((it, idx) => ({
       id: `ord-item-${Date.now()}-${idx}`,
@@ -2548,7 +2454,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       customerPhone: quot.customerPhone,
       customerLicenseNo: quot.customerLicenseNo,
       customerNtn: quot.customerNtn,
-      orderDate: new Date().toISOString().split("T")[0],
+      orderDate: nowIso.split("T")[0],
       salesman: quot.salesman || settings.defaultSalesman || "DIRECT",
       summaryNo: `QUOT-${quot.quotationNumber.replace(/[^a-zA-Z0-9]/g, "")}`,
       notes: `Order converted from Quotation #${quot.quotationNumber}. ${quot.notes || ""}`.trim(),
@@ -2563,32 +2469,85 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pendingAmount: quot.grandTotal,
       paymentStatus: "Unpaid",
       paymentMethod: "Cash",
-      priceListVersion: currentActiveVersion.versionName,
+      priceListVersion: currentActiveVersion?.versionName || "Price List v1",
       pdfTemplate: settings.defaultPdfTemplate || "nafees_ak",
       status: "Generated",
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     });
 
-    // Save order: immediately reserves/deducts stock
-    setOrders((prev) => [convertedOrder, ...prev]);
+    // Sync with backend API
+    fetch("/api/orders", {
+      method: "POST",
+      headers: getApiHeaders(true),
+      body: JSON.stringify(convertedOrder),
+    }).catch((err) => console.warn("Backend converted order sync notice:", err));
 
-    // Update Quotation status
-    setQuotations((prev) =>
-      prev.map((q) =>
-        q.id === quotationId
-          ? {
-              ...q,
-              status: "Converted to Order",
-              convertedOrderId: newOrderId,
-              convertedAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-            }
-          : q
-      )
+    // Save order synchronously into ref & React state: immediately deducts stock
+    ordersRef.current = [convertedOrder, ...ordersRef.current];
+    setOrders(ordersRef.current);
+
+    // Auto-update or register customer into customers directory
+    if (convertedOrder.customerName && convertedOrder.customerName.trim()) {
+      const cName = convertedOrder.customerName.trim();
+      setCustomers((prev) => {
+        const existingIdx = prev.findIndex(
+          (c) => c.name.toLowerCase().trim() === cName.toLowerCase()
+        );
+        if (existingIdx >= 0) {
+          const existing = prev[existingIdx];
+          const updated: Customer = {
+            ...existing,
+            name: cName,
+            code: convertedOrder.customerCode || existing.code,
+            address: convertedOrder.customerAddress || existing.address,
+            city: convertedOrder.customerCity || existing.city,
+            phone: convertedOrder.customerPhone || existing.phone,
+            licenseNo: convertedOrder.customerLicenseNo || existing.licenseNo,
+            ntn: convertedOrder.customerNtn || existing.ntn,
+            updatedAt: nowIso,
+          };
+          const copy = [...prev];
+          copy[existingIdx] = updated;
+          return copy;
+        } else {
+          const newCust: Customer = {
+            id: `cust-${Date.now()}`,
+            name: cName,
+            code: convertedOrder.customerCode || `CUST-${String(prev.length + 1).padStart(3, "0")}`,
+            address: convertedOrder.customerAddress || "",
+            city: convertedOrder.customerCity || "Sahiwal",
+            phone: convertedOrder.customerPhone || "",
+            licenseNo: convertedOrder.customerLicenseNo || "",
+            ntn: convertedOrder.customerNtn || "",
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          return [newCust, ...prev];
+        }
+      });
+    }
+
+    // Update Quotation status synchronously in ref & React state
+    quotationsRef.current = quotationsRef.current.map((q) =>
+      q.id === quotationId
+        ? {
+            ...q,
+            status: "Converted to Order",
+            convertedOrderId: newOrderId,
+            convertedAt: nowIso,
+            updatedAt: nowIso,
+          }
+        : q
     );
+    setQuotations(quotationsRef.current);
 
-    return { success: true, orderId: newOrderId };
+    return {
+      success: true,
+      orderId: newOrderId,
+      orderNumber: newOrderNumber,
+      order: convertedOrder,
+    };
   };
 
   const convertQuotationToPurchase = (
@@ -2695,26 +2654,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: false, error: saveRes.error || "Failed to save purchase order." };
     }
 
-    setQuotations((prev) =>
-      prev.map((q) =>
-        q.id === quotationId
-          ? {
-              ...q,
-              status: q.status === "Converted to Order" ? q.status : "Converted to Purchase",
-              convertedPurchaseId: newPurchaseId,
-              convertedPurchaseNumber: newPurchaseNumber,
-              convertedPurchaseAt: nowIso,
-              updatedAt: nowIso,
-            }
-          : q
-      )
+    quotationsRef.current = quotationsRef.current.map((q) =>
+      q.id === quotationId
+        ? {
+            ...q,
+            status: q.status === "Converted to Order" ? q.status : "Converted to Purchase",
+            convertedPurchaseId: newPurchaseId,
+            convertedPurchaseNumber: newPurchaseNumber,
+            convertedPurchaseAt: nowIso,
+            updatedAt: nowIso,
+          }
+        : q
     );
+    setQuotations(quotationsRef.current);
 
     return { success: true, purchaseId: newPurchaseId, purchaseNumber: newPurchaseNumber };
   };
 
   const loadQuotationIntoDraft = (quotationId: string) => {
-    const quot = quotations.find((q) => q.id === quotationId);
+    const quot = quotationsRef.current.find((q) => q.id === quotationId);
     if (!quot) return;
 
     const orderItems: OrderItem[] = quot.items.map((it, idx) => ({
@@ -2734,7 +2692,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const draft: Order = recalculateOrder({
       id: "draft-" + Date.now(),
-      orderNumber: generateNextOrderNumber(orders),
+      orderNumber: generateNextOrderNumber(ordersRef.current),
       customerName: quot.customerName,
       customerCode: quot.customerCode,
       customerAddress: quot.customerAddress,
@@ -2757,7 +2715,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pendingAmount: quot.grandTotal,
       paymentStatus: "Unpaid",
       paymentMethod: "Cash",
-      priceListVersion: currentActiveVersion.versionName,
+      priceListVersion: currentActiveVersion?.versionName || "Price List v1",
       pdfTemplate: settings.defaultPdfTemplate || "nafees_ak",
       status: "Draft",
       createdAt: new Date().toISOString(),
@@ -3280,7 +3238,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveVersionId(data.activeVersionId);
         activeVersionIdRef.current = data.activeVersionId;
       }
-      if (Array.isArray(data.orders)) setOrders(data.orders);
+      if (Array.isArray(data.orders)) {
+        setOrders(data.orders);
+        ordersRef.current = data.orders;
+      }
       if (Array.isArray(data.purchases)) {
         setPurchases(data.purchases);
         purchasesRef.current = data.purchases;
@@ -3315,11 +3276,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const resetToDefaultCatalog = () => {
-    setPriceListVersions([INITIAL_PRICE_LIST_VERSION]);
-    setActiveVersionId(INITIAL_PRICE_LIST_VERSION.id);
+    const today = new Date().toISOString().split("T")[0];
+    const emptyVersion: PriceListVersion = {
+      id: "ver-1",
+      versionName: "Price List v1",
+      versionNumber: 1,
+      effectiveDate: today,
+      isCurrent: true,
+      itemCount: 0,
+      notes: "Catalog reset to 0 items.",
+      products: [],
+    };
+    const nextVersions = [emptyVersion];
+    priceListVersionsRef.current = nextVersions;
+    activeVersionIdRef.current = emptyVersion.id;
+    setPriceListVersions(nextVersions);
+    setActiveVersionId(emptyVersion.id);
     safeSetStorage(
       getAccountStorageKey(VERSIONS_KEY, loadedAccountIdRef.current),
-      JSON.stringify([INITIAL_PRICE_LIST_VERSION])
+      JSON.stringify(nextVersions)
+    );
+    safeSetStorage(
+      getAccountStorageKey(ACTIVE_VERSION_KEY, loadedAccountIdRef.current),
+      emptyVersion.id
     );
   };
 
@@ -3347,6 +3326,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     loadedAccountIdRef.current = targetId;
     priceListVersionsRef.current = dataset.priceListVersions;
     activeVersionIdRef.current = dataset.activeVersionId;
+    ordersRef.current = dataset.orders;
     purchasesRef.current = dataset.purchases;
     quotationsRef.current = dataset.quotations;
     returnsRef.current = dataset.returns;
@@ -3606,18 +3586,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteAccount = (accountId: string): { success: boolean; error?: string } => {
     const target = accounts.find((a) => a.id === accountId);
     if (!target) return { success: false, error: "Account not found." };
-    if (target.isDefault || accountId === DEFAULT_ACCOUNT_ID) {
-      return { success: false, error: "Primary default account cannot be deleted." };
-    }
     if (accounts.length <= 1) {
       return { success: false, error: "At least one account must remain active." };
     }
 
-    const remaining = accounts.filter((a) => a.id !== accountId);
+    let remaining = accounts.filter((a) => a.id !== accountId);
+    if (!remaining.some((a) => a.isDefault) && remaining.length > 0) {
+      remaining = remaining.map((acc, idx) =>
+        idx === 0 ? { ...acc, isDefault: true } : acc
+      );
+    }
+
     if (loadedAccountIdRef.current === accountId) {
       const fallback = remaining[0];
       const dataset = loadAccountDatasetFromStorage(fallback.id);
       applyDatasetToActiveState(fallback.id, dataset);
+      safeSetStorage(ACTIVE_ACCOUNT_ID_KEY, fallback.id);
     }
 
     ACCOUNT_DATA_KEYS.forEach((baseKey) => {
@@ -3626,6 +3610,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     fetch(`/api/accounts/${encodeURIComponent(accountId)}`, { method: "DELETE" }).catch(() => {});
 
+    safeSetStorage(ACCOUNTS_LIST_KEY, JSON.stringify(remaining));
     setAccounts(remaining);
     return { success: true };
   };

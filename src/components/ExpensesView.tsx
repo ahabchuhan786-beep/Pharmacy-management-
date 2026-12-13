@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useApp } from "../context/AppContext";
 import { Expense, ExpenseCategory } from "../types";
 import { EXPENSE_CATEGORIES } from "../data/defaultData";
@@ -69,6 +69,7 @@ export const ExpensesView: React.FC = () => {
     expenses,
     saveExpense,
     deleteExpense,
+    deleteMultipleExpenses,
     generateNextExpenseNumber,
     settings,
   } = useApp();
@@ -92,8 +93,15 @@ export const ExpensesView: React.FC = () => {
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [selectedExpenseIds, setSelectedExpenseIds] = useState<string[]>([]);
+  const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
   const [voucherExpense, setVoucherExpense] = useState<Expense | null>(null);
   const [isPrintMonthlyModalOpen, setIsPrintMonthlyModalOpen] = useState(false);
+
+  useEffect(() => {
+    const validIds = new Set(expenses.map((e) => e.id));
+    setSelectedExpenseIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [expenses]);
 
   // Form Fields State
   const [formTitle, setFormTitle] = useState("");
@@ -235,6 +243,27 @@ export const ExpensesView: React.FC = () => {
       return true;
     }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime() || b.expenseNumber.localeCompare(a.expenseNumber));
   }, [expenses, searchQuery, categoryFilter, dateFilter, customStartDate, customEndDate, todayStr, yesterdayStr]);
+
+  const allFilteredExpensesSelected =
+    filteredExpenses.length > 0 &&
+    filteredExpenses.every((e) => selectedExpenseIds.includes(e.id));
+
+  const toggleSelectAllExpenses = () => {
+    if (allFilteredExpensesSelected) {
+      const visibleSet = new Set(filteredExpenses.map((e) => e.id));
+      setSelectedExpenseIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      const merged = new Set(selectedExpenseIds);
+      filteredExpenses.forEach((e) => merged.add(e.id));
+      setSelectedExpenseIds(Array.from(merged));
+    }
+  };
+
+  const toggleSelectExpense = (id: string) => {
+    setSelectedExpenseIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   // Overall KPI metrics
   const todayTotal = useMemo(() => {
@@ -762,12 +791,61 @@ export const ExpensesView: React.FC = () => {
             </div>
           )}
 
+          {/* Visible Select All Expenses Bar */}
+          {filteredExpenses.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+              <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={allFilteredExpensesSelected}
+                  onChange={toggleSelectAllExpenses}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                />
+                <span>Select All Expenses ({filteredExpenses.length})</span>
+                {selectedExpenseIds.length > 0 && (
+                  <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded-md text-[11px] font-bold">
+                    {selectedExpenseIds.length} selected
+                  </span>
+                )}
+              </label>
+
+              {selectedExpenseIds.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedExpenseIds([])}
+                    className="px-2.5 py-1 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    Deselect
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsBulkDeleteOpen(true)}
+                    className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Selected ({selectedExpenseIds.length})</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Daily Expenses Table */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs sm:text-sm">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
+                    <th className="py-3 px-3 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={allFilteredExpensesSelected}
+                        onChange={toggleSelectAllExpenses}
+                        title="Select All Expenses"
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      />
+                    </th>
                     <th className="py-3 px-4">Date &amp; No.</th>
                     <th className="py-3 px-4">Description / Item</th>
                     <th className="py-3 px-4">Category</th>
@@ -779,7 +857,7 @@ export const ExpensesView: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {filteredExpenses.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-12 text-center text-slate-400">
+                      <td colSpan={7} className="py-12 text-center text-slate-400">
                         <Receipt className="w-12 h-12 mx-auto text-slate-300 mb-2" />
                         <p className="font-semibold text-slate-700 text-sm">No expenses found</p>
                         <p className="text-xs text-slate-400 mt-1">
@@ -790,8 +868,17 @@ export const ExpensesView: React.FC = () => {
                   ) : (
                     filteredExpenses.map((exp) => {
                       const catColor = CATEGORY_COLORS[exp.category] || "#64748b";
+                      const isSelected = selectedExpenseIds.includes(exp.id);
                       return (
-                        <tr key={exp.id} className="hover:bg-slate-50/80 transition-colors">
+                        <tr key={exp.id} className={`hover:bg-slate-50/80 transition-colors ${isSelected ? "bg-blue-50/40" : ""}`}>
+                          <td className="py-3 px-3 text-center">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelectExpense(exp.id)}
+                              className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                            />
+                          </td>
                           <td className="py-3 px-4 whitespace-nowrap">
                             <div className="font-bold text-slate-900">{exp.date}</div>
                             <div className="text-[11px] font-mono text-slate-400">{exp.expenseNumber}</div>
@@ -886,7 +973,7 @@ export const ExpensesView: React.FC = () => {
                 {filteredExpenses.length > 0 && (
                   <tfoot>
                     <tr className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900">
-                      <td colSpan={4} className="py-3.5 px-4 text-right uppercase text-xs">
+                      <td colSpan={5} className="py-3.5 px-4 text-right uppercase text-xs">
                         Total Filtered Expenses ({filteredExpenses.length} entries):
                       </td>
                       <td className="py-3.5 px-4 text-right font-black font-mono text-base text-blue-700">
@@ -1400,11 +1487,51 @@ export const ExpensesView: React.FC = () => {
               <button
                 onClick={() => {
                   deleteExpense(deletingId);
+                  setSelectedExpenseIds((prev) => prev.filter((id) => id !== deletingId));
                   setDeletingId(null);
                 }}
                 className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg shadow-sm transition-colors cursor-pointer"
               >
                 Yes, Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: BULK DELETE CONFIRMATION                                           */}
+      {/* ========================================================================= */}
+      {isBulkDeleteOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 text-center space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto">
+              <Trash2 className="w-6 h-6" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Delete {selectedExpenseIds.length} Selected Expenses?
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Are you sure you want to permanently remove {selectedExpenseIds.length} selected expense entries?
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2 pt-2">
+              <button
+                onClick={() => setIsBulkDeleteOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  deleteMultipleExpenses(selectedExpenseIds);
+                  setSelectedExpenseIds([]);
+                  setIsBulkDeleteOpen(false);
+                }}
+                className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg shadow-sm transition-colors cursor-pointer"
+              >
+                Yes, Delete All ({selectedExpenseIds.length})
               </button>
             </div>
           </div>

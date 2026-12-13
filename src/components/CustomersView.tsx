@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useApp } from "../context/AppContext";
 import { Customer } from "../types";
 import { formatPakistaniRupees } from "../utils/numberToWords";
@@ -33,6 +33,7 @@ export const CustomersView: React.FC = () => {
     customers,
     saveCustomer,
     deleteCustomer,
+    deleteMultipleCustomers,
     getCustomerPendingDues,
     startNewOrderWithCustomer,
     resetCustomersToDefault,
@@ -57,6 +58,12 @@ export const CustomersView: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
+  const [selectedCustomerIds, setSelectedCustomerIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    const validIds = new Set(customers.map((c) => c.id));
+    setSelectedCustomerIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [customers]);
 
   // Confirm delete modal state
   const [confirmDeleteModal, setConfirmDeleteModal] = useState<{
@@ -258,7 +265,46 @@ export const CustomersView: React.FC = () => {
       confirmButtonText: "Yes, Delete Customer",
       onConfirm: () => {
         deleteCustomer(c.id);
+        setSelectedCustomerIds((prev) => prev.filter((id) => id !== c.id));
         showNotification(`Customer "${c.name}" removed from directory.`);
+        setConfirmDeleteModal(null);
+      },
+    });
+  };
+
+  const allFilteredCustomersSelected =
+    filteredCustomers.length > 0 &&
+    filteredCustomers.every((c) => selectedCustomerIds.includes(c.id));
+
+  const toggleSelectAllCustomers = () => {
+    if (allFilteredCustomersSelected) {
+      const visibleSet = new Set(filteredCustomers.map((c) => c.id));
+      setSelectedCustomerIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      const merged = new Set(selectedCustomerIds);
+      filteredCustomers.forEach((c) => merged.add(c.id));
+      setSelectedCustomerIds(Array.from(merged));
+    }
+  };
+
+  const toggleSelectCustomer = (id: string) => {
+    setSelectedCustomerIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleDeleteSelectedCustomers = () => {
+    if (selectedCustomerIds.length === 0) return;
+    const count = selectedCustomerIds.length;
+    setConfirmDeleteModal({
+      isOpen: true,
+      title: `Delete ${count} Selected Customers`,
+      message: `Are you sure you want to delete ${count} selected customer profile(s)? This cannot be undone.`,
+      confirmButtonText: `Delete ${count} Customers`,
+      onConfirm: () => {
+        deleteMultipleCustomers(selectedCustomerIds);
+        setSelectedCustomerIds([]);
+        showNotification(`Removed ${count} customer profiles.`);
         setConfirmDeleteModal(null);
       },
     });
@@ -475,6 +521,46 @@ export const CustomersView: React.FC = () => {
         )}
       </div>
 
+      {/* Visible Select All Customers Bar */}
+      {filteredCustomers.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+          <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={allFilteredCustomersSelected}
+              onChange={toggleSelectAllCustomers}
+              className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+            />
+            <span>Select All Customers ({filteredCustomers.length})</span>
+            {selectedCustomerIds.length > 0 && (
+              <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded-md text-[11px] font-bold">
+                {selectedCustomerIds.length} selected
+              </span>
+            )}
+          </label>
+
+          {selectedCustomerIds.length > 0 && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedCustomerIds([])}
+                className="px-2.5 py-1 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                Deselect
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteSelectedCustomers}
+                className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Selected ({selectedCustomerIds.length})</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Zero State */}
       {filteredCustomers.length === 0 && (
         <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-3">
@@ -509,26 +595,40 @@ export const CustomersView: React.FC = () => {
             const orderCount = customerOrderHistory?.count || 0;
             const totalInvoiced = customerOrderHistory?.totalAmount || 0;
 
+            const isSelected = selectedCustomerIds.includes(customer.id);
             return (
               <div
                 key={customer.id}
                 id={`customer-card-${customer.id}`}
-                className="bg-white rounded-xl border border-slate-200 hover:border-slate-300 shadow-xs hover:shadow-sm transition-all p-5 flex flex-col justify-between"
+                className={`bg-white rounded-xl border transition-all p-5 flex flex-col justify-between shadow-xs hover:shadow-sm ${
+                  isSelected
+                    ? "border-blue-400 ring-2 ring-blue-500/15 bg-blue-50/10"
+                    : "border-slate-200 hover:border-slate-300"
+                }`}
               >
                 <div>
-                  {/* Top Bar: Name & Code */}
+                  {/* Top Bar: Checkbox, Name & Code */}
                   <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-sm text-slate-900 truncate" title={customer.name}>
-                          {customer.name}
-                        </span>
+                    <div className="flex items-start gap-2.5 flex-1 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectCustomer(customer.id)}
+                        title="Select Customer"
+                        className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-sm text-slate-900 truncate" title={customer.name}>
+                            {customer.name}
+                          </span>
+                        </div>
+                        {customer.code && (
+                          <span className="inline-block mt-1 px-2 py-0.5 bg-blue-50 text-blue-700 text-[10px] font-mono font-bold rounded">
+                            {customer.code}
+                          </span>
+                        )}
                       </div>
-                      {customer.code && (
-                        <span className="inline-block mt-1 px-2 py-0.5 bg-blue-50 text-blue-700 text-[10px] font-mono font-bold rounded">
-                          {customer.code}
-                        </span>
-                      )}
                     </div>
 
                     {/* Pending Dues Badge */}
@@ -652,6 +752,15 @@ export const CustomersView: React.FC = () => {
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold">
+                  <th className="py-3 px-3 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      checked={allFilteredCustomersSelected}
+                      onChange={toggleSelectAllCustomers}
+                      title="Select All Customers"
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    />
+                  </th>
                   <th className="py-3 px-4">Customer / Pharmacy</th>
                   <th className="py-3 px-4">Code</th>
                   <th className="py-3 px-4">City & Address</th>
@@ -667,9 +776,18 @@ export const CustomersView: React.FC = () => {
                   const pendingDues = getCustomerPendingDues(customer.name);
                   const orderHistory = stats.ordersCountByCustomer[(customer.name || "").trim().toLowerCase()];
                   const orderCount = orderHistory?.count || 0;
+                  const isSelected = selectedCustomerIds.includes(customer.id);
 
                   return (
-                    <tr key={customer.id} className="hover:bg-slate-50/80 transition-colors">
+                    <tr key={customer.id} className={`hover:bg-slate-50/80 transition-colors ${isSelected ? "bg-blue-50/40" : ""}`}>
+                      <td className="py-3 px-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectCustomer(customer.id)}
+                          className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
+                      </td>
                       <td className="py-3 px-4 font-semibold text-slate-900">
                         {customer.name}
                         {customer.notes && (

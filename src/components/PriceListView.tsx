@@ -55,6 +55,7 @@ export const PriceListView: React.FC = () => {
     addProductToMaster,
     updateProductInMaster,
     deleteProductFromMaster,
+    deleteMultipleProducts,
     resetToDefaultCatalog,
     getItemAvailableStock,
     getProductMovementHistory,
@@ -133,6 +134,7 @@ export const PriceListView: React.FC = () => {
   const [editPrice, setEditPrice] = useState<number | string>(0);
   const [editCostPrice, setEditCostPrice] = useState<number | string>(0);
   const [editCode, setEditCode] = useState("");
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
 
   // Close PDF options dialog on Escape key
   useEffect(() => {
@@ -158,27 +160,41 @@ export const PriceListView: React.FC = () => {
 
   // Inventory KPI metrics & section counts
   const inventoryStats = useMemo(() => {
+    const summaries = getStockSummaries();
     let totalStockUnits = 0;
     let totalCostVal = 0;
     let totalRetailVal = 0;
     let inStockCount = 0;
     let lowOutCount = 0;
     let adjustedCount = 0;
+    let totalPurchasedUnits = 0;
+    let totalSoldUnits = 0;
+    let catalogCostVal = 0;
+    let catalogRetailVal = 0;
 
-    currentProducts.forEach((p) => {
-      const stock = getItemAvailableStock(p.id, p.name);
-      const units = stock.availableStock || 0;
-      const cost = p.costPrice !== undefined ? p.costPrice : Math.round(p.price * 0.78);
+    summaries.forEach((s) => {
+      const units = s.availableStock || 0;
       totalStockUnits += units;
-      totalCostVal += units * cost;
-      totalRetailVal += units * p.price;
+      totalCostVal += s.stockValueCost || 0;
+      totalRetailVal += s.stockValueRetail || 0;
+      totalPurchasedUnits += s.totalPurchased || 0;
+      totalSoldUnits += s.totalSold || 0;
       if (units > 0) inStockCount++;
       if (units < 10) lowOutCount++;
-      if (stock.totalAdjustedIncrease > 0 || stock.totalAdjustedDecrease > 0) adjustedCount++;
+      if (s.totalAdjustedIncrease > 0 || s.totalAdjustedDecrease > 0) adjustedCount++;
     });
 
+    currentProducts.forEach((p) => {
+      const cost = p.costPrice !== undefined ? Number(p.costPrice) : Math.round(p.price * 0.78);
+      catalogCostVal += cost;
+      catalogRetailVal += Number(p.price) || 0;
+    });
+
+    const totalPurchasesValue = purchases.reduce((sum, pur) => sum + (Number(pur.grandTotal) || 0), 0);
     const potentialProfit = Math.max(0, totalRetailVal - totalCostVal);
     const avgMarginPct = totalRetailVal > 0 ? (potentialProfit / totalRetailVal) * 100 : 0;
+    const catalogMarginVal = Math.max(0, catalogRetailVal - catalogCostVal);
+    const catalogMarginPct = catalogRetailVal > 0 ? (catalogMarginVal / catalogRetailVal) * 100 : 0;
 
     return {
       totalProducts: currentProducts.length,
@@ -190,6 +206,13 @@ export const PriceListView: React.FC = () => {
       totalRetailVal: Math.round(totalRetailVal),
       potentialProfit: Math.round(potentialProfit),
       avgMarginPct,
+      catalogCostVal: Math.round(catalogCostVal),
+      catalogRetailVal: Math.round(catalogRetailVal),
+      catalogMarginVal: Math.round(catalogMarginVal),
+      catalogMarginPct,
+      totalPurchasesValue: Math.round(totalPurchasesValue),
+      totalPurchasedUnits,
+      totalSoldUnits,
     };
   }, [currentProducts, purchases, orders, returns, stockAdjustments]);
 
@@ -253,6 +276,28 @@ export const PriceListView: React.FC = () => {
 
     return list;
   }, [currentProducts, searchQuery, selectedCategory, stockFilter, sortOption, purchases, orders, returns, stockAdjustments]);
+
+  useEffect(() => {
+    setSelectedProductIds((prev) => prev.filter((id) => currentProducts.some((p) => p.id === id)));
+  }, [currentProducts]);
+
+  const allDisplayedSelected =
+    displayedProducts.length > 0 &&
+    displayedProducts.every((p) => selectedProductIds.includes(p.id));
+
+  const toggleSelectAllProducts = () => {
+    if (allDisplayedSelected) {
+      setSelectedProductIds([]);
+    } else {
+      setSelectedProductIds(displayedProducts.map((p) => p.id));
+    }
+  };
+
+  const toggleSelectProduct = (id: string) => {
+    setSelectedProductIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   // Complete Product Movement History dataset for the Stock History Section
   const historyRows = useMemo(() => {
@@ -742,17 +787,18 @@ export const PriceListView: React.FC = () => {
             onClick={() => {
               setConfirmDeleteModal({
                 isOpen: true,
-                title: "Reset Master Price List",
-                message: "Are you sure you want to reset the price list to the baseline catalog? This will restore original master prices.",
-                confirmButtonText: "Yes, Reset Catalog",
+                title: "Reset Master Price List (0 Items)",
+                message: "Are you sure you want to clear the master price list to 0 items? All products in this catalog will be removed.",
+                confirmButtonText: "Yes, Reset to 0 Items",
                 onConfirm: () => {
                   resetToDefaultCatalog();
+                  setSelectedProductIds([]);
                   setConfirmDeleteModal(null);
                 },
               });
             }}
             className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg transition-colors cursor-pointer"
-            title="Reset Master Price List"
+            title="Reset Master Price List to 0 Items"
           >
             <RefreshCw className="w-3.5 h-3.5 text-red-600" />
             <span className="hidden sm:inline">Reset Catalog</span>
@@ -769,62 +815,107 @@ export const PriceListView: React.FC = () => {
       </div>
 
       {/* Inventory Financial & Valuation Summary Banner */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500 text-[11px] font-semibold">
-            <span>Catalog Items / Stock</span>
-            <span className="font-mono text-xs bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded">
-              {inventoryStats.totalProducts} Items
-            </span>
-          </div>
-          <div className="text-lg sm:text-xl font-bold font-mono text-slate-900 mt-1">
-            {inventoryStats.totalStockUnits.toLocaleString()}{" "}
-            <span className="text-xs font-normal text-slate-500">Units in Stock</span>
-          </div>
-          <span className="text-[10px] text-slate-400 block mt-0.5">
-            {inventoryStats.inStockCount} active products with stock &gt; 0
-          </span>
-        </div>
+      {(() => {
+        const hasLiveStock = inventoryStats.totalStockUnits > 0;
+        const hasCatalog = inventoryStats.totalProducts > 0;
+        const displayCost = hasLiveStock
+          ? inventoryStats.totalCostVal
+          : hasCatalog
+          ? inventoryStats.catalogCostVal
+          : 0;
+        const displayRetail = hasLiveStock
+          ? inventoryStats.totalRetailVal
+          : hasCatalog
+          ? inventoryStats.catalogRetailVal
+          : 0;
+        const displayProfit = hasLiveStock
+          ? inventoryStats.potentialProfit
+          : hasCatalog
+          ? inventoryStats.catalogMarginVal
+          : 0;
+        const displayMargin = hasLiveStock
+          ? inventoryStats.avgMarginPct
+          : hasCatalog
+          ? inventoryStats.catalogMarginPct
+          : 0;
 
-        <div className="bg-white p-3.5 rounded-xl border border-emerald-200/80 bg-emerald-50/20 shadow-2xs">
-          <div className="flex items-center justify-between text-emerald-800 text-[11px] font-semibold">
-            <span>Stock Cost (Purchase Value)</span>
-            <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.5 rounded">
-              Cost
-            </span>
-          </div>
-          <div className="text-lg sm:text-xl font-bold font-mono text-emerald-800 mt-1">
-            Rs. {inventoryStats.totalCostVal.toLocaleString("en-PK")}
-          </div>
-          <span className="text-[10px] text-emerald-700/80 block mt-0.5">Total capital invested at cost rates</span>
-        </div>
+        return (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
+              <div className="flex items-center justify-between text-slate-500 text-[11px] font-semibold">
+                <span>Catalog Items / Stock</span>
+                <span className="font-mono text-xs bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded">
+                  {inventoryStats.totalProducts} Items
+                </span>
+              </div>
+              <div className="text-lg sm:text-xl font-bold font-mono text-slate-900 mt-1">
+                {inventoryStats.totalStockUnits.toLocaleString()}{" "}
+                <span className="text-xs font-normal text-slate-500">Units in Stock</span>
+              </div>
+              <span className="text-[10px] text-slate-500 block mt-0.5">
+                {inventoryStats.inStockCount} in stock &bull; Purchased: {inventoryStats.totalPurchasedUnits.toLocaleString()} &bull; Sold: {inventoryStats.totalSoldUnits.toLocaleString()}
+              </span>
+            </div>
 
-        <div className="bg-white p-3.5 rounded-xl border border-blue-200/80 bg-blue-50/20 shadow-2xs">
-          <div className="flex items-center justify-between text-blue-800 text-[11px] font-semibold">
-            <span>Stock Retail (Sale Value)</span>
-            <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-1.5 py-0.5 rounded">
-              Retail
-            </span>
-          </div>
-          <div className="text-lg sm:text-xl font-bold font-mono text-blue-800 mt-1">
-            Rs. {inventoryStats.totalRetailVal.toLocaleString("en-PK")}
-          </div>
-          <span className="text-[10px] text-blue-700/80 block mt-0.5">Expected return at master retail prices</span>
-        </div>
+            <div className="bg-white p-3.5 rounded-xl border border-emerald-200/80 bg-emerald-50/20 shadow-2xs">
+              <div className="flex items-center justify-between text-emerald-800 text-[11px] font-semibold">
+                <span>Stock Cost (Purchase Value)</span>
+                <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.5 rounded">
+                  {hasLiveStock ? "Cost" : hasCatalog ? "Catalog Cost" : "Cost"}
+                </span>
+              </div>
+              <div className="text-lg sm:text-xl font-bold font-mono text-emerald-800 mt-1">
+                Rs. {displayCost.toLocaleString("en-PK")}
+              </div>
+              <span className="text-[10px] text-emerald-700/80 block mt-0.5">
+                {hasLiveStock
+                  ? `Capital invested in ${inventoryStats.totalStockUnits.toLocaleString()} stock units`
+                  : hasCatalog
+                  ? `Unit catalog cost • Purchases: Rs. ${inventoryStats.totalPurchasesValue.toLocaleString("en-PK")}`
+                  : "Total capital invested at cost rates"}
+              </span>
+            </div>
 
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500 text-[11px] font-semibold">
-            <span>Gross Inventory Profit</span>
-            <span className="text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded">
-              {inventoryStats.avgMarginPct.toFixed(1)}% Margin
-            </span>
+            <div className="bg-white p-3.5 rounded-xl border border-blue-200/80 bg-blue-50/20 shadow-2xs">
+              <div className="flex items-center justify-between text-blue-800 text-[11px] font-semibold">
+                <span>Stock Retail (Sale Value)</span>
+                <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-1.5 py-0.5 rounded">
+                  {hasLiveStock ? "Retail" : hasCatalog ? "Catalog Retail" : "Retail"}
+                </span>
+              </div>
+              <div className="text-lg sm:text-xl font-bold font-mono text-blue-800 mt-1">
+                Rs. {displayRetail.toLocaleString("en-PK")}
+              </div>
+              <span className="text-[10px] text-blue-700/80 block mt-0.5">
+                {hasLiveStock
+                  ? "Expected return at master retail prices"
+                  : hasCatalog
+                  ? `Master retail sum across ${inventoryStats.totalProducts} catalog items`
+                  : "Expected return at master retail prices"}
+              </span>
+            </div>
+
+            <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
+              <div className="flex items-center justify-between text-slate-500 text-[11px] font-semibold">
+                <span>Gross Inventory Profit</span>
+                <span className="text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded">
+                  {displayMargin.toFixed(1)}% Margin
+                </span>
+              </div>
+              <div className="text-lg sm:text-xl font-bold font-mono text-slate-900 mt-1">
+                Rs. {displayProfit.toLocaleString("en-PK")}
+              </div>
+              <span className="text-[10px] text-slate-500 block mt-0.5">
+                {hasLiveStock
+                  ? "Potential profit in available stock"
+                  : hasCatalog
+                  ? "Catalog profit margin (Retail - Cost across items)"
+                  : "Potential profit in available stock"}
+              </span>
+            </div>
           </div>
-          <div className="text-lg sm:text-xl font-bold font-mono text-slate-900 mt-1">
-            Rs. {inventoryStats.potentialProfit.toLocaleString("en-PK")}
-          </div>
-          <span className="text-[10px] text-slate-400 block mt-0.5">Potential profit in available stock</span>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Stock Section Tabs */}
       <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-2xs flex items-center gap-1.5 overflow-x-auto">
@@ -1206,13 +1297,78 @@ export const PriceListView: React.FC = () => {
             </div>
           </div>
 
+          {/* Select All & Bulk Delete Bar */}
+          {displayedProducts.length > 0 && (
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 sm:px-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <label className="flex items-center gap-2 font-bold text-slate-700 cursor-pointer select-none">
+                <input
+                  id="checkbox-select-all-products"
+                  type="checkbox"
+                  checked={allDisplayedSelected}
+                  onChange={toggleSelectAllProducts}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                />
+                <span>
+                  {allDisplayedSelected
+                    ? `All ${displayedProducts.length} Products Selected`
+                    : `Select All Products (${displayedProducts.length})`}
+                </span>
+              </label>
+
+              {selectedProductIds.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-blue-700">
+                    {selectedProductIds.length} selected
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProductIds([])}
+                    className="px-2.5 py-1 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg font-medium cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const count = selectedProductIds.length;
+                      setConfirmDeleteModal({
+                        isOpen: true,
+                        title: "Delete Selected Products",
+                        message: `Are you sure you want to delete ${count} selected product${count > 1 ? "s" : ""} from the master catalog?`,
+                        confirmButtonText: `Yes, Delete (${count})`,
+                        onConfirm: () => {
+                          deleteMultipleProducts(selectedProductIds);
+                          setSelectedProductIds([]);
+                          setConfirmDeleteModal(null);
+                        },
+                      });
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Selected ({selectedProductIds.length})</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Master Products Table */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs sm:text-sm divide-y divide-slate-100">
                 <thead className="bg-slate-50 text-slate-500 text-[11px] font-bold uppercase tracking-wider">
                   <tr>
-                    <th className="py-3.5 px-3 w-10 text-center">#</th>
+                    <th className="py-3.5 px-2.5 w-9 text-center">
+                      <input
+                        type="checkbox"
+                        checked={allDisplayedSelected}
+                        onChange={toggleSelectAllProducts}
+                        title="Select All Products"
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                      />
+                    </th>
+                    <th className="py-3.5 px-2 w-10 text-center">#</th>
                     <th className="py-3.5 px-4 min-w-[180px]">Product Name</th>
                     <th className="py-3.5 px-3 w-32">Category</th>
                     <th className="py-3.5 px-2.5 w-24 font-mono text-center">Code</th>
@@ -1238,13 +1394,14 @@ export const PriceListView: React.FC = () => {
                 <tbody className="divide-y divide-slate-100 bg-white font-medium text-slate-800">
                   {displayedProducts.length === 0 ? (
                     <tr>
-                      <td colSpan={13} className="py-10 text-center text-slate-400">
+                      <td colSpan={14} className="py-10 text-center text-slate-400">
                         No products found matching your search.
                       </td>
                     </tr>
                   ) : (
                     displayedProducts.map((prod, index) => {
                       const isEditing = editingId === prod.id;
+                      const isSelected = selectedProductIds.includes(prod.id);
                       const stock = getItemAvailableStock(prod.id, prod.name);
                       const costPrice = prod.costPrice !== undefined ? prod.costPrice : Math.round(prod.price * 0.78);
                       const profit = prod.price - costPrice;
@@ -1254,10 +1411,19 @@ export const PriceListView: React.FC = () => {
                         <tr
                           key={prod.id}
                           className={`hover:bg-slate-50 transition-colors ${
-                            isEditing ? "bg-blue-50/40" : ""
+                            isEditing ? "bg-blue-50/40" : isSelected ? "bg-blue-50/30" : ""
                           }`}
                         >
-                          <td className="py-3 px-3 text-center text-xs font-mono text-slate-400">
+                          <td className="py-3 px-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelectProduct(prod.id)}
+                              className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                            />
+                          </td>
+
+                          <td className="py-3 px-2 text-center text-xs font-mono text-slate-400">
                             {index + 1}
                           </td>
 

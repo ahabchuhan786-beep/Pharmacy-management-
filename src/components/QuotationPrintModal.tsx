@@ -107,7 +107,9 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
   };
 
   const isExpired = new Date(quotation.validUntil) < new Date(new Date().toISOString().split("T")[0]);
-  const isConverted = quotation.status === "Converted to Order";
+  const isConvertedOrder = quotation.status === "Converted to Order" || Boolean(quotation.convertedOrderId);
+  const isConvertedPurchase = quotation.status === "Converted to Purchase" || Boolean(quotation.convertedPurchaseId);
+  const isConverted = isConvertedOrder || isConvertedPurchase;
 
   return (
     <div
@@ -126,8 +128,10 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
                 <span className="font-bold text-sm text-slate-100">{quotation.quotationNumber}</span>
                 <span
                   className={`px-2 py-0.5 text-xs font-semibold rounded-full ${
-                    isConverted
+                    isConvertedOrder
                       ? "bg-purple-500/20 text-purple-300 border border-purple-500/30"
+                      : isConvertedPurchase
+                      ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
                       : quotation.status === "Accepted"
                       ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
                       : quotation.status === "Sent"
@@ -150,7 +154,7 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {!isConverted && onConvertToOrder && (
+            {!isConvertedOrder && onConvertToOrder && (
               <button
                 type="button"
                 onClick={() => onConvertToOrder(quotation.id)}

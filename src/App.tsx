@@ -23,7 +23,7 @@ import { OfflineIndicator } from "./components/OfflineIndicator";
 import { Order } from "./types";
 
 const MainContent: React.FC = () => {
-  const { activeNavTab, draftOrder, saveOrder } = useApp();
+  const { activeNavTab, draftOrder, saveOrder, selectedPreviewOrder, setSelectedPreviewOrder } = useApp();
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [saveOrderError, setSaveOrderError] = useState<string | null>(null);
   const [activeInvoicePreview, setActiveInvoicePreview] = useState<Order | null>(null);
@@ -123,10 +123,13 @@ const MainContent: React.FC = () => {
       />
 
       {/* Live A4 Invoice & Order PDF Viewer Modal */}
-      {activeInvoicePreview && (
+      {(activeInvoicePreview || selectedPreviewOrder) && (
         <InvoicePreviewModal
-          order={activeInvoicePreview}
-          onClose={() => setActiveInvoicePreview(null)}
+          order={(activeInvoicePreview || selectedPreviewOrder)!}
+          onClose={() => {
+            setActiveInvoicePreview(null);
+            setSelectedPreviewOrder(null);
+          }}
         />
       )}
     </>

@@ -38,6 +38,7 @@ export const ReturnsView: React.FC = () => {
     returns,
     saveReturn,
     deleteReturn,
+    deleteMultipleReturns,
     generateNextReturnNumber,
     currentProducts,
     orders,
@@ -54,6 +55,12 @@ export const ReturnsView: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [selectedReturn, setSelectedReturn] = useState<ReturnRecord | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [selectedReturnIds, setSelectedReturnIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    const validIds = new Set(returns.map((r) => r.id));
+    setSelectedReturnIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [returns]);
 
   // Confirm delete modal state
   const [confirmDeleteModal, setConfirmDeleteModal] = useState<{
@@ -622,6 +629,43 @@ export const ReturnsView: React.FC = () => {
     return matchesSearch && matchesType;
   });
 
+  const allFilteredReturnsSelected =
+    filteredReturns.length > 0 &&
+    filteredReturns.every((r) => selectedReturnIds.includes(r.id));
+
+  const toggleSelectAllReturns = () => {
+    if (allFilteredReturnsSelected) {
+      const visibleSet = new Set(filteredReturns.map((r) => r.id));
+      setSelectedReturnIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      const merged = new Set(selectedReturnIds);
+      filteredReturns.forEach((r) => merged.add(r.id));
+      setSelectedReturnIds(Array.from(merged));
+    }
+  };
+
+  const toggleSelectReturn = (id: string) => {
+    setSelectedReturnIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleDeleteSelectedReturns = () => {
+    if (selectedReturnIds.length === 0) return;
+    const count = selectedReturnIds.length;
+    setConfirmDeleteModal({
+      isOpen: true,
+      title: `Delete ${count} Selected Returns`,
+      message: `Are you sure you want to permanently delete ${count} selected return record(s)?`,
+      confirmButtonText: `Delete ${count} Returns`,
+      onConfirm: () => {
+        deleteMultipleReturns(selectedReturnIds);
+        setSelectedReturnIds([]);
+        setConfirmDeleteModal(null);
+      },
+    });
+  };
+
   const totalSaleReturnVal = returns
     .filter((r) => r.returnType === "Sale Return")
     .reduce((sum, r) => sum + r.totalAmount, 0);
@@ -762,12 +806,61 @@ export const ReturnsView: React.FC = () => {
         </div>
       </div>
 
+      {/* Visible Select All Returns Bar */}
+      {filteredReturns.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+          <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={allFilteredReturnsSelected}
+              onChange={toggleSelectAllReturns}
+              className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+            />
+            <span>Select All Returns ({filteredReturns.length})</span>
+            {selectedReturnIds.length > 0 && (
+              <span className="px-2 py-0.5 bg-rose-100 text-rose-800 rounded-md text-[11px] font-bold">
+                {selectedReturnIds.length} selected
+              </span>
+            )}
+          </label>
+
+          {selectedReturnIds.length > 0 && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedReturnIds([])}
+                className="px-2.5 py-1 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                Deselect
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteSelectedReturns}
+                className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Selected ({selectedReturnIds.length})</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Returns Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm text-slate-600">
             <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-500 border-b border-slate-200">
               <tr>
+                <th className="py-3.5 px-3 w-10 text-center">
+                  <input
+                    type="checkbox"
+                    checked={allFilteredReturnsSelected}
+                    onChange={toggleSelectAllReturns}
+                    title="Select All Returns"
+                    className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                  />
+                </th>
                 <th className="py-3.5 px-4">Return #</th>
                 <th className="py-3.5 px-4">Type &amp; Invoice Ref</th>
                 <th className="py-3.5 px-4">Customer / Supplier</th>
@@ -780,7 +873,7 @@ export const ReturnsView: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {filteredReturns.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="text-center py-12 text-slate-400">
+                  <td colSpan={8} className="text-center py-12 text-slate-400">
                     <RotateCcw className="w-10 h-10 mx-auto text-slate-300 mb-2" />
                     <p className="text-base font-semibold text-slate-600">No return records logged</p>
                     <p className="text-xs text-slate-400 mt-1">
@@ -789,8 +882,18 @@ export const ReturnsView: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                filteredReturns.map((ret) => (
-                  <tr key={ret.id} className="hover:bg-slate-50/80 transition-colors">
+                filteredReturns.map((ret) => {
+                  const isSelected = selectedReturnIds.includes(ret.id);
+                  return (
+                  <tr key={ret.id} className={`hover:bg-slate-50/80 transition-colors ${isSelected ? "bg-rose-50/40" : ""}`}>
+                    <td className="py-3.5 px-3 text-center">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectReturn(ret.id)}
+                        className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                      />
+                    </td>
                     <td className="py-3.5 px-4 font-mono font-medium text-slate-900">
                       {ret.returnNumber}
                     </td>
@@ -860,7 +963,8 @@ export const ReturnsView: React.FC = () => {
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>

@@ -419,19 +419,46 @@ export const StockAdjustmentsView: React.FC = () => {
           </div>
         </div>
 
-        {/* Bulk Action Strip */}
-        {selectedIds.length > 0 && (
-          <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between animate-in fade-in">
-            <div className="flex items-center gap-2 text-xs font-bold text-rose-800">
-              <span>{selectedIds.length} records selected</span>
-            </div>
-            <button
-              onClick={handleDeleteSelected}
-              className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Delete Selected</span>
-            </button>
+        {/* Select All & Bulk Action Strip */}
+        {filteredAdjustments.length > 0 && (
+          <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={
+                  filteredAdjustments.length > 0 &&
+                  selectedIds.length === filteredAdjustments.length
+                }
+                onChange={handleSelectAll}
+                className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+              />
+              <span>Select All Adjustments ({filteredAdjustments.length})</span>
+              {selectedIds.length > 0 && (
+                <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded-md text-[11px] font-bold">
+                  {selectedIds.length} selected
+                </span>
+              )}
+            </label>
+
+            {selectedIds.length > 0 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="px-2.5 py-1 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  Deselect
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteSelected}
+                  className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Selected ({selectedIds.length})</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

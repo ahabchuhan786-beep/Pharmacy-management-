@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef } from "react";
 import { useApp } from "../context/AppContext";
-import { Quotation, QuotationItem, QuotationStatus, Product, Customer, QuotationRateType, PurchaseItem } from "../types";
+import { Quotation, QuotationItem, QuotationStatus, Product, Customer, QuotationRateType, PurchaseItem, Order } from "../types";
 import { convertRupeesToWords } from "../utils/numberToWords";
 import { findMatchingProducts } from "../utils/fuzzyMatch";
 import { ConfirmDeleteModal } from "./ConfirmDeleteModal";
@@ -85,6 +85,7 @@ export const QuotationsView: React.FC = () => {
     type?: "sale" | "purchase";
     orderId?: string;
     orderNumber?: string;
+    orderObj?: Order;
     purchaseId?: string;
     purchaseNumber?: string;
     message: string;
@@ -175,13 +176,15 @@ export const QuotationsView: React.FC = () => {
   const executeConvert = (quot: Quotation) => {
     const res = convertQuotationToOrder(quot.id);
     if (res.success && res.orderId) {
-      const generatedOrder = orders.find((o) => o.id === res.orderId);
+      const generatedOrder = res.order || orders.find((o) => o.id === res.orderId);
+      const orderNum = res.orderNumber || generatedOrder?.orderNumber || "ORD-NEW";
       setConversionResult({
         success: true,
         type: "sale",
         orderId: res.orderId,
-        orderNumber: generatedOrder?.orderNumber || "ORD-NEW",
-        message: `Quotation ${quot.quotationNumber} successfully converted to official Sales Order! Stock has been reserved and deducted.`,
+        orderNumber: orderNum,
+        orderObj: generatedOrder,
+        message: `Quotation ${quot.quotationNumber} converted to Sales Order ${orderNum}! Stock has been reserved and deducted.`,
       });
       setConvertingQuotation(null);
     } else {
@@ -328,65 +331,129 @@ export const QuotationsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Success / Error Conversion Toast */}
+      {/* Success / Error Conversion Toast (Inline + Fixed Floating Notice) */}
       {conversionResult && (
-        <div
-          className={`p-4 rounded-2xl border flex items-start justify-between gap-3 shadow-sm ${
-            conversionResult.success
-              ? "bg-emerald-50 border-emerald-300 text-emerald-900"
-              : "bg-red-50 border-red-300 text-red-900"
-          }`}
-        >
-          <div className="flex items-start gap-2.5">
-            {conversionResult.success ? (
-              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-            ) : (
-              <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-            )}
-            <div>
-              <p className="text-xs sm:text-sm font-bold">{conversionResult.message}</p>
-              {conversionResult.success && conversionResult.type === "sale" && conversionResult.orderId && (
-                <div className="flex items-center gap-2 mt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const found = orders.find((o) => o.id === conversionResult.orderId);
-                      if (found) setSelectedPreviewOrder(found);
-                    }}
-                    className="px-3 py-1 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer"
-                  >
-                    View Sales Invoice
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveNavTab("orders-history")}
-                    className="px-3 py-1 bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100/50 text-xs font-semibold rounded-lg cursor-pointer"
-                  >
-                    Go to Sales History
-                  </button>
-                </div>
-              )}
-              {conversionResult.success && conversionResult.type === "purchase" && (
-                <div className="flex items-center gap-2 mt-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveNavTab("purchases")}
-                    className="px-3 py-1 bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer"
-                  >
-                    View in Purchases ({conversionResult.purchaseNumber})
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setConversionResult(null)}
-            className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+        <>
+          <div
+            className={`p-4 rounded-2xl border flex items-start justify-between gap-3 shadow-sm ${
+              conversionResult.success
+                ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                : "bg-red-50 border-red-300 text-red-900"
+            }`}
           >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+            <div className="flex items-start gap-2.5">
+              {conversionResult.success ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              )}
+              <div>
+                <p className="text-xs sm:text-sm font-bold">{conversionResult.message}</p>
+                {conversionResult.success && conversionResult.type === "sale" && conversionResult.orderId && (
+                  <div className="flex items-center gap-2 mt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const found =
+                          conversionResult.orderObj ||
+                          orders.find((o) => o.id === conversionResult.orderId);
+                        if (found) setSelectedPreviewOrder(found);
+                      }}
+                      className="px-3 py-1 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer"
+                    >
+                      View Sales Invoice ({conversionResult.orderNumber})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveNavTab("orders-history")}
+                      className="px-3 py-1 bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100/50 text-xs font-semibold rounded-lg cursor-pointer"
+                    >
+                      Go to Sales History
+                    </button>
+                  </div>
+                )}
+                {conversionResult.success && conversionResult.type === "purchase" && (
+                  <div className="flex items-center gap-2 mt-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveNavTab("purchases")}
+                      className="px-3 py-1 bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer"
+                    >
+                      View in Purchases ({conversionResult.purchaseNumber})
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConversionResult(null)}
+              className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div
+            className={`fixed bottom-4 right-4 z-50 max-w-md w-[calc(100vw-2rem)] p-4 rounded-2xl border shadow-2xl flex items-start justify-between gap-3 ${
+              conversionResult.success
+                ? "bg-emerald-50 border-emerald-300 text-emerald-950"
+                : "bg-red-50 border-red-300 text-red-950"
+            }`}
+          >
+            <div className="flex items-start gap-2.5">
+              {conversionResult.success ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              )}
+              <div>
+                <p className="text-xs font-bold leading-snug">{conversionResult.message}</p>
+                {conversionResult.success && conversionResult.type === "sale" && conversionResult.orderId && (
+                  <div className="flex flex-wrap items-center gap-2 mt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const found =
+                          conversionResult.orderObj ||
+                          orders.find((o) => o.id === conversionResult.orderId);
+                        if (found) setSelectedPreviewOrder(found);
+                      }}
+                      className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold rounded-lg shadow-xs cursor-pointer"
+                    >
+                      View Sales Invoice ({conversionResult.orderNumber})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveNavTab("orders-history")}
+                      className="px-2.5 py-1 bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100/50 text-[11px] font-semibold rounded-lg cursor-pointer"
+                    >
+                      Go to Sales History
+                    </button>
+                  </div>
+                )}
+                {conversionResult.success && conversionResult.type === "purchase" && (
+                  <div className="flex flex-wrap items-center gap-2 mt-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveNavTab("purchases")}
+                      className="px-2.5 py-1 bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-bold rounded-lg shadow-xs cursor-pointer"
+                    >
+                      View in Purchases ({conversionResult.purchaseNumber})
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConversionResult(null)}
+              className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </>
       )}
 
       {/* Controls & Search Bar */}
@@ -473,29 +540,46 @@ export const QuotationsView: React.FC = () => {
           </div>
         </div>
 
-        {/* Bulk Selection Bar */}
-        {selectedQuotationIds.length > 0 && (
-          <div className="flex items-center justify-between p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 animate-in fade-in duration-150">
-            <span className="font-semibold">
-              {selectedQuotationIds.length} quotation(s) selected
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleBulkDelete}
-                className="flex items-center gap-1.5 px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-xs cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete Selected</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedQuotationIds([])}
-                className="px-2.5 py-1 text-slate-600 hover:text-slate-800 cursor-pointer"
-              >
-                Deselect All
-              </button>
-            </div>
+        {/* Always-visible Select All & Bulk Selection Bar */}
+        {filteredQuotations.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800">
+            <label className="flex items-center gap-2 font-bold text-slate-700 cursor-pointer select-none">
+              <input
+                id="checkbox-select-all-quotations"
+                type="checkbox"
+                checked={isAllSelected}
+                onChange={handleToggleSelectAll}
+                className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300 cursor-pointer"
+              />
+              <span>
+                {isAllSelected
+                  ? `All ${filteredQuotations.length} Quotations Selected`
+                  : `Select All Quotations (${filteredQuotations.length})`}
+              </span>
+            </label>
+
+            {selectedQuotationIds.length > 0 && (
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-blue-700">
+                  {selectedQuotationIds.length} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={handleBulkDelete}
+                  className="flex items-center gap-1.5 px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold shadow-xs cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Selected ({selectedQuotationIds.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedQuotationIds([])}
+                  className="px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-slate-600 hover:text-slate-800 cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -645,7 +729,19 @@ export const QuotationsView: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-3 text-right">
-                        <div className="flex items-center justify-end gap-1">
+                        <div className="flex items-center justify-end gap-1 flex-wrap">
+                          {/* Linked Purchase shortcut when converted to Purchase */}
+                          {isConvertedPurchase && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveNavTab("purchases")}
+                              className="px-2 py-1 text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg hover:bg-indigo-100 cursor-pointer"
+                              title="View generated Purchase Order"
+                            >
+                              {quot.convertedPurchaseNumber || "View Purchase"}
+                            </button>
+                          )}
+
                           {/* Convert to Sale / Purchase Modal Button */}
                           {!isConvertedOrder ? (
                             <button
@@ -655,7 +751,7 @@ export const QuotationsView: React.FC = () => {
                               title="Check stock & convert to Sales Order or Purchase"
                             >
                               <ArrowRightCircle className="w-3.5 h-3.5" />
-                              <span className="hidden sm:inline">Convert</span>
+                              <span>Convert</span>
                             </button>
                           ) : (
                             <button
@@ -663,7 +759,11 @@ export const QuotationsView: React.FC = () => {
                               onClick={() => {
                                 if (quot.convertedOrderId) {
                                   const ord = orders.find((o) => o.id === quot.convertedOrderId);
-                                  if (ord) setSelectedPreviewOrder(ord);
+                                  if (ord) {
+                                    setSelectedPreviewOrder(ord);
+                                  } else {
+                                    setActiveNavTab("orders-history");
+                                  }
                                 }
                               }}
                               className="px-2 py-1 text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200 rounded-lg hover:bg-purple-100 cursor-pointer"
@@ -1627,9 +1727,20 @@ const CreateOrEditQuotationModal: React.FC<CreateModalProps> = ({
 
           {/* Section 4: Items Table with Bulk Select */}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-            <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2">
+            <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-3">
                 <span className="font-bold text-slate-800">Quotation Line Items ({items.length})</span>
+                {items.length > 0 && (
+                  <label className="flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer select-none bg-white px-2.5 py-1 rounded-lg border border-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={isAllItemsSelected}
+                      onChange={toggleSelectAllItems}
+                      className="w-3.5 h-3.5 rounded text-blue-600 border-slate-300 cursor-pointer"
+                    />
+                    <span>{isAllItemsSelected ? "Deselect All" : "Select All Items"}</span>
+                  </label>
+                )}
                 {selectedItemIds.length > 0 && (
                   <span className="text-[11px] text-blue-600 font-semibold">
                     ({selectedItemIds.length} selected)

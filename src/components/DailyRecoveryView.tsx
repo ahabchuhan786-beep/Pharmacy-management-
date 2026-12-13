@@ -79,6 +79,7 @@ export const DailyRecoveryView: React.FC = () => {
     recoveries,
     saveRecovery,
     deleteRecovery,
+    deleteMultipleRecoveries,
     generateNextReceiptNumber,
     customers,
     orders,
@@ -105,6 +106,13 @@ export const DailyRecoveryView: React.FC = () => {
   const [editingRecord, setEditingRecord] = useState<RecoveryRecord | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<RecoveryRecord | null>(null);
   const [deletingRecord, setDeletingRecord] = useState<RecoveryRecord | null>(null);
+  const [selectedRecoveryIds, setSelectedRecoveryIds] = useState<string[]>([]);
+  const [isConfirmBulkDeleteOpen, setIsConfirmBulkDeleteOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    const validIds = new Set(recoveries.map((r) => r.id));
+    setSelectedRecoveryIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [recoveries]);
 
   // Form State
   const [formCustomerName, setFormCustomerName] = useState<string>("");
@@ -409,6 +417,40 @@ export const DailyRecoveryView: React.FC = () => {
     methodFilter,
     searchQuery,
   ]);
+
+  const allFilteredRecoveriesSelected =
+    filteredRecoveries.length > 0 &&
+    filteredRecoveries.every((r) => selectedRecoveryIds.includes(r.id));
+
+  const toggleSelectAllRecoveries = () => {
+    if (allFilteredRecoveriesSelected) {
+      const visibleSet = new Set(filteredRecoveries.map((r) => r.id));
+      setSelectedRecoveryIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      const merged = new Set(selectedRecoveryIds);
+      filteredRecoveries.forEach((r) => merged.add(r.id));
+      setSelectedRecoveryIds(Array.from(merged));
+    }
+  };
+
+  const toggleSelectRecovery = (id: string) => {
+    setSelectedRecoveryIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectDayRecoveries = (records: RecoveryRecord[]) => {
+    const dayIds = records.map((r) => r.id);
+    const allDaySelected = dayIds.length > 0 && dayIds.every((id) => selectedRecoveryIds.includes(id));
+    if (allDaySelected) {
+      const daySet = new Set(dayIds);
+      setSelectedRecoveryIds((prev) => prev.filter((id) => !daySet.has(id)));
+    } else {
+      const merged = new Set(selectedRecoveryIds);
+      dayIds.forEach((id) => merged.add(id));
+      setSelectedRecoveryIds(Array.from(merged));
+    }
+  };
 
   // Day-by-Day Grouped Structure
   const groupedByDay = useMemo(() => {
@@ -872,6 +914,46 @@ export const DailyRecoveryView: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-5">
+          {/* Visible Select All Receipts Bar */}
+          {filteredRecoveries.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+              <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={allFilteredRecoveriesSelected}
+                  onChange={toggleSelectAllRecoveries}
+                  className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                />
+                <span>Select All Receipts ({filteredRecoveries.length})</span>
+                {selectedRecoveryIds.length > 0 && (
+                  <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-md text-[11px] font-bold">
+                    {selectedRecoveryIds.length} selected
+                  </span>
+                )}
+              </label>
+
+              {selectedRecoveryIds.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRecoveryIds([])}
+                    className="px-2.5 py-1 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    Deselect
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsConfirmBulkDeleteOpen(true)}
+                    className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Selected ({selectedRecoveryIds.length})</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {groupedByDay.map((dayGroup) => (
             <div
               key={dayGroup.date}
@@ -917,6 +999,18 @@ export const DailyRecoveryView: React.FC = () => {
                 <table className="w-full text-left border-collapse text-xs sm:text-sm">
                   <thead>
                     <tr className="bg-white border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[11px]">
+                      <th className="py-2.5 px-3 w-10 text-center">
+                        <input
+                          type="checkbox"
+                          checked={
+                            dayGroup.records.length > 0 &&
+                            dayGroup.records.every((r) => selectedRecoveryIds.includes(r.id))
+                          }
+                          onChange={() => toggleSelectDayRecoveries(dayGroup.records)}
+                          title="Select All for Day"
+                          className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                        />
+                      </th>
                       <th className="py-2.5 px-4">Receipt # &amp; Time</th>
                       <th className="py-2.5 px-4">Customer / Party</th>
                       <th className="py-2.5 px-4">Payment Mode &amp; Collector</th>
@@ -927,8 +1021,18 @@ export const DailyRecoveryView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {dayGroup.records.map((rec) => (
-                      <tr key={rec.id} className="hover:bg-slate-50/80 transition-colors">
+                    {dayGroup.records.map((rec) => {
+                      const isSelected = selectedRecoveryIds.includes(rec.id);
+                      return (
+                      <tr key={rec.id} className={`hover:bg-slate-50/80 transition-colors ${isSelected ? "bg-emerald-50/40" : ""}`}>
+                        <td className="py-3 px-3 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectRecovery(rec.id)}
+                            className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                          />
+                        </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <button
                             type="button"
@@ -1040,7 +1144,8 @@ export const DailyRecoveryView: React.FC = () => {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1428,9 +1533,26 @@ export const DailyRecoveryView: React.FC = () => {
           }
           onConfirm={() => {
             deleteRecovery(deletingRecord.id);
+            setSelectedRecoveryIds((prev) => prev.filter((id) => id !== deletingRecord.id));
             setDeletingRecord(null);
           }}
           onClose={() => setDeletingRecord(null)}
+        />
+      )}
+
+      {/* Bulk Confirm Delete Modal */}
+      {isConfirmBulkDeleteOpen && (
+        <ConfirmDeleteModal
+          isOpen={true}
+          title={`Delete ${selectedRecoveryIds.length} Recovery Receipts`}
+          message={`Are you sure you want to delete ${selectedRecoveryIds.length} selected recovery receipt(s)? Any linked invoice payment deductions will automatically be reversed.`}
+          confirmButtonText={`Delete ${selectedRecoveryIds.length} Receipts`}
+          onConfirm={() => {
+            deleteMultipleRecoveries(selectedRecoveryIds);
+            setSelectedRecoveryIds([]);
+            setIsConfirmBulkDeleteOpen(false);
+          }}
+          onClose={() => setIsConfirmBulkDeleteOpen(false)}
         />
       )}
     </div>
