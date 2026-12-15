@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { Order, PdfTemplateId } from "../types";
+import { Order, PdfTemplateId, SaleDocumentType } from "../types";
 import { useApp } from "../context/AppContext";
-import { generateOrderPdf, downloadPdfSafely } from "../utils/pdfGenerator";
+import { generateOrderPdf, downloadPdfSafely, getThermalReceiptTimestamp } from "../utils/pdfGenerator";
 import { convertRupeesToWords } from "../utils/numberToWords";
 import {
   Download,
@@ -9,29 +9,63 @@ import {
   X,
   FileText,
   CheckCircle2,
-  Share2,
+  Receipt,
 } from "lucide-react";
 
 interface InvoicePreviewModalProps {
   order: Order;
   onClose: () => void;
+  onOrderUpdated?: (updatedOrder: Order) => void;
 }
 
 export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
   order,
   onClose,
+  onOrderUpdated,
 }) => {
-  const { settings, saveOrder } = useApp();
-  const [activeTemplate, setActiveTemplate] = useState<PdfTemplateId>(
-    order.pdfTemplate || settings.defaultPdfTemplate || "nafees_ak"
+  const { settings, saveOrder, updateOrderDocumentMeta } = useApp();
+  const [activeDocType, setActiveDocType] = useState<SaleDocumentType>(
+    order.documentType || "invoice"
   );
+  const [activeTemplate, setActiveTemplate] = useState<PdfTemplateId>(
+    order.pdfTemplate ||
+      ((order.documentType || "invoice") === "bill"
+        ? "thermal_bill"
+        : settings.defaultPdfTemplate && settings.defaultPdfTemplate !== "thermal_bill"
+        ? settings.defaultPdfTemplate
+        : "nafees_ak")
+  );
+  const isBill = activeDocType === "bill";
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
 
   const currentOrderWithTemplate: Order = {
     ...order,
+    documentType: activeDocType,
     pdfTemplate: activeTemplate,
+  };
+
+  const handleSwitchDocType = (docType: SaleDocumentType) => {
+    setActiveDocType(docType);
+    const nextTemplate: PdfTemplateId =
+      docType === "bill"
+        ? "thermal_bill"
+        : activeTemplate === "thermal_bill"
+        ? settings.defaultPdfTemplate && settings.defaultPdfTemplate !== "thermal_bill"
+          ? settings.defaultPdfTemplate
+          : "nafees_ak"
+        : activeTemplate;
+    setActiveTemplate(nextTemplate);
+    if (order.id && !order.id.startsWith("draft-")) {
+      const updated = updateOrderDocumentMeta(order.id, {
+        documentType: docType,
+        pdfTemplate: nextTemplate,
+      });
+      if (updated && onOrderUpdated) {
+        onOrderUpdated(updated);
+      }
+    }
   };
 
   const handleDownloadPdf = async () => {
@@ -39,7 +73,8 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
       setPdfError(null);
       setIsDownloading(true);
       const doc = generateOrderPdf(currentOrderWithTemplate, settings);
-      const safeName = `${order.orderNumber || "Invoice"}_${order.customerName || "Customer"}.pdf`;
+      const prefix = isBill ? "Bill" : "Invoice";
+      const safeName = `${prefix}_${order.orderNumber || prefix}_${order.customerName || "Customer"}.pdf`;
       const ok = await downloadPdfSafely(doc, safeName);
       if (ok) {
         setDownloadSuccess(true);
@@ -47,9 +82,22 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
       } else {
         setPdfError("Could not export PDF on this device. Please try using the Print button.");
       }
-      // Update order template/status if changed without blocking PDF download
-      if (order.pdfTemplate !== activeTemplate || order.status !== "Generated") {
-        saveOrder({ ...currentOrderWithTemplate, status: "Generated" });
+      // Update order template/documentType/status if changed without blocking PDF download
+      if (
+        order.pdfTemplate !== activeTemplate ||
+        (order.documentType || "invoice") !== activeDocType ||
+        order.status !== "Generated"
+      ) {
+        if (order.id && !order.id.startsWith("draft-")) {
+          const updated = updateOrderDocumentMeta(order.id, {
+            pdfTemplate: activeTemplate,
+            documentType: activeDocType,
+            status: "Generated",
+          });
+          if (updated && onOrderUpdated) onOrderUpdated(updated);
+        } else {
+          saveOrder({ ...currentOrderWithTemplate, status: "Generated" });
+        }
       }
     } catch (e) {
       console.error("PDF generation error:", e);
@@ -92,46 +140,96 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
             </div>
             <div>
               <h3 className="font-bold text-sm sm:text-base leading-tight text-white">
-                Invoice & Order Document Preview
+                {isBill ? "Bill & Order Document Preview" : "Invoice & Order Document Preview"}
               </h3>
               <p className="text-[11px] text-slate-400">
-                Order #{order.orderNumber} &bull; {order.customerName || "Counter Sale"}
+                {isBill ? "Bill" : "Order"} #{order.orderNumber} &bull; {order.customerName || "Counter Sale"}
               </p>
             </div>
           </div>
 
-          {/* Template Selector Pills */}
-          <div className="flex items-center bg-slate-900/80 p-1 rounded-lg border border-slate-700/60 text-xs">
-            <button
-              onClick={() => setActiveTemplate("nafees_ak")}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                activeTemplate === "nafees_ak"
-                  ? "bg-blue-600 text-white font-bold shadow-xs"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              AK Pharmacy Style
-            </button>
-            <button
-              onClick={() => setActiveTemplate("simple_list")}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                activeTemplate === "simple_list"
-                  ? "bg-blue-600 text-white font-bold shadow-xs"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Simple List
-            </button>
-            <button
-              onClick={() => setActiveTemplate("professional_po")}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                activeTemplate === "professional_po"
-                  ? "bg-blue-600 text-white font-bold shadow-xs"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Formal PO
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Document Type Toggle (Invoice vs Bill) */}
+            <div className="flex items-center bg-slate-900/80 p-1 rounded-lg border border-slate-700/60 text-xs">
+              <button
+                type="button"
+                id="preview-doc-type-invoice"
+                onClick={() => handleSwitchDocType("invoice")}
+                className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+                  !isBill
+                    ? "bg-blue-600 text-white font-bold shadow-xs"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Invoice</span>
+              </button>
+              <button
+                type="button"
+                id="preview-doc-type-bill"
+                onClick={() => handleSwitchDocType("bill")}
+                className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+                  isBill
+                    ? "bg-indigo-600 text-white font-bold shadow-xs"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                <span>Bill</span>
+              </button>
+            </div>
+
+            {/* Template Selector Pills */}
+            <div className="flex items-center bg-slate-900/80 p-1 rounded-lg border border-slate-700/60 text-xs">
+              <button
+                type="button"
+                id="preview-tpl-thermal-bill"
+                onClick={() => setActiveTemplate("thermal_bill")}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                  activeTemplate === "thermal_bill"
+                    ? "bg-indigo-600 text-white font-bold shadow-xs"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Thermal Bill (80mm)
+              </button>
+              <button
+                type="button"
+                id="preview-tpl-nafees-ak"
+                onClick={() => setActiveTemplate("nafees_ak")}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                  activeTemplate === "nafees_ak"
+                    ? "bg-blue-600 text-white font-bold shadow-xs"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                AK Pharmacy Style
+              </button>
+              <button
+                type="button"
+                id="preview-tpl-simple-list"
+                onClick={() => setActiveTemplate("simple_list")}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                  activeTemplate === "simple_list"
+                    ? "bg-blue-600 text-white font-bold shadow-xs"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Simple List
+              </button>
+              <button
+                type="button"
+                id="preview-tpl-professional-po"
+                onClick={() => setActiveTemplate("professional_po")}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                  activeTemplate === "professional_po"
+                    ? "bg-blue-600 text-white font-bold shadow-xs"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Formal PO
+              </button>
+            </div>
           </div>
 
           {/* Action Buttons */}
@@ -189,13 +287,173 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
           </div>
         )}
 
-        {/* Scrollable A4 Document Sheet View */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-6 flex justify-center bg-slate-200/70">
+        {/* Scrollable Document Sheet View (80mm Receipt or A4 Invoice) */}
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6 flex justify-center items-start bg-slate-200/70">
           <div
             id="printable-a4-sheet"
-            className="bg-white text-slate-900 w-full max-w-[794px] min-h-[1050px] shadow-2xl p-6 sm:p-8 rounded-sm font-sans flex flex-col justify-between border border-slate-300 mx-auto"
-            style={{ fontSize: "13.5px", lineHeight: "1.45" }}
+            className={
+              activeTemplate === "thermal_bill"
+                ? "thermal-receipt-sheet bg-white text-slate-900 w-[80mm] min-h-[104mm] shadow-2xl px-[4.5mm] py-[7mm] rounded-[2px] font-sans flex flex-col justify-between border border-slate-300 mx-auto shrink-0"
+                : "bg-white text-slate-900 w-full max-w-[794px] min-h-[1050px] shadow-2xl p-6 sm:p-8 rounded-sm font-sans flex flex-col justify-between border border-slate-300 mx-auto"
+            }
+            style={
+              activeTemplate === "thermal_bill"
+                ? { fontFamily: "Arial, Helvetica, sans-serif", fontSize: "11px", lineHeight: "1.35" }
+                : { fontSize: "13.5px", lineHeight: "1.45" }
+            }
           >
+            {activeTemplate === "thermal_bill" && (() => {
+              const items = order.items || [];
+              let thermalGross = 0;
+              let thermalItemDisc = 0;
+              items.forEach((it) => {
+                const qty = Number(it.quantity) || 0;
+                const rate = Number(it.rate) || 0;
+                const lineGross = qty * rate;
+                const lineNet = Number(it.amount) ?? lineGross;
+                thermalGross += lineGross;
+                thermalItemDisc += Math.max(0, lineGross - lineNet);
+              });
+              const totalThermalDisc = thermalItemDisc + (Number(order.discount) || 0);
+              const totalThermalTax = (Number(order.tax) || 0) + (Number(order.advanceTax) || 0);
+              const thermalNet = Math.max(0, thermalGross - totalThermalDisc + totalThermalTax);
+              const thermalTotal = thermalNet + prevPendingAmount;
+              const fmtComma = (v: number) =>
+                v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+              const thermalFooter =
+                (settings.thermalFooterText || "").trim() ||
+                `(Thank you for your business! ${settings.pharmacyName || "Pharmacy"}${
+                  settings.phone ? `\nPh ${settings.phone}` : ""
+                })`;
+
+              return (
+                <div className="flex flex-col justify-between flex-1 text-slate-900">
+                  <div>
+                    {/* Centered Header */}
+                    <div className="text-center mb-4">
+                      <h1 className="text-[16.5px] font-bold tracking-tight text-slate-950 uppercase leading-tight">
+                        {settings.pharmacyName || "NAFEES PHARMACY"}
+                      </h1>
+                      {settings.address && (
+                        <p className="text-[11px] text-slate-800 max-w-[54mm] mx-auto leading-[1.3] mt-0.5">
+                          {settings.address}
+                        </p>
+                      )}
+                      {settings.phone && (
+                        <p className="text-[11px] text-slate-800 leading-[1.3] mt-0.5">
+                          Phone # {settings.phone}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Metadata Block */}
+                    <div className="text-[11px] space-y-0.5 mb-1.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[13px] font-bold text-slate-950">
+                          No . {order.orderNumber || "485307"}
+                        </span>
+                        <span className="text-[11px] tabular-nums text-slate-800 whitespace-nowrap">
+                          {getThermalReceiptTimestamp(order)}
+                        </span>
+                      </div>
+                      <div className="text-[11.5px] text-slate-900">
+                        <span>M/s: </span>
+                        <span>{(order.customerName || "").trim() || "CASH SALES"}</span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2 text-[11px] text-slate-900">
+                        <div className="w-[56%] truncate">
+                          <span>Remarks: </span>
+                          <span>{order.notes || ""}</span>
+                        </div>
+                        <div className="w-[44%] truncate">
+                          <span>Ref.: </span>
+                          <span>{order.summaryNo || ""}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 5-Column Receipt Table with Fine Dotted Rules */}
+                    <table className="w-full border-collapse text-[11px] tabular-nums">
+                      <thead>
+                        <tr className="border-y border-dotted border-slate-700 text-slate-900">
+                          <th className="py-1 text-left font-normal w-[35%]">Item Name</th>
+                          <th className="py-1 text-right font-normal w-[11%]">Qty</th>
+                          <th className="py-1 text-right font-normal w-[20%]">Price</th>
+                          <th className="py-1 text-right font-normal w-[14%]">Disc</th>
+                          <th className="py-1 text-right font-normal w-[20%]">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="border-b border-dotted border-slate-700">
+                        {items.map((it, idx) => {
+                          const qty = Number(it.quantity) || 0;
+                          const rate = Number(it.rate) || 0;
+                          const lineGross = qty * rate;
+                          const lineNet = Number(it.amount) ?? lineGross;
+                          const lineDisc = Math.max(0, lineGross - lineNet);
+                          return (
+                            <tr key={it.id || idx} className="align-top text-slate-900">
+                              <td className="py-1 pr-1 leading-[1.25] break-words">
+                                {it.productName}
+                              </td>
+                              <td className="py-1 text-right">{qty}</td>
+                              <td className="py-1 text-right">{rate.toFixed(2)}</td>
+                              <td className="py-1 text-right">
+                                {lineDisc > 0.005 ? lineDisc.toFixed(2) : ""}
+                              </td>
+                              <td className="py-1 text-right">{lineNet.toFixed(2)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+
+                    {/* Totals & Salesman Block */}
+                    <div className="mt-1.5 text-[11px] text-slate-900">
+                      <div>Total items: {items.length}</div>
+
+                      <div className="mt-0.5 ml-auto w-[46mm] space-y-1 tabular-nums">
+                        <div className="flex justify-between">
+                          <span>Gross Total :</span>
+                          <span>{fmtComma(thermalGross)}</span>
+                        </div>
+                        <div className="flex justify-between font-bold">
+                          <span>Disc:</span>
+                          <span>{fmtComma(totalThermalDisc)}</span>
+                        </div>
+                        {totalThermalTax > 0.005 && (
+                          <div className="flex justify-between">
+                            <span>Tax:</span>
+                            <span>{fmtComma(totalThermalTax)}</span>
+                          </div>
+                        )}
+                        {prevPendingAmount > 0.005 && (
+                          <div className="flex justify-between">
+                            <span>Prev. Pending:</span>
+                            <span>{fmtComma(prevPendingAmount)}</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="mt-3 flex items-baseline justify-between">
+                        <span className="text-[11.5px] uppercase tracking-tight">
+                          {(order.salesman || settings.defaultSalesman || "ADNAN").toUpperCase()}
+                        </span>
+                        <span className="text-[11.5px]">Net Total.</span>
+                        <span className="text-[14.5px] font-bold tabular-nums text-slate-950">
+                          {fmtComma(thermalTotal)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Bottom Small Note */}
+                  <div className="mt-7 text-[10px] leading-[1.35] text-slate-700 whitespace-pre-line">
+                    {thermalFooter}
+                  </div>
+                </div>
+              );
+            })()}
+
             {activeTemplate === "nafees_ak" && (
               /* NAFEES / AK PHARMACY INVOICE TEMPLATE */
               <div className="space-y-4">
@@ -227,7 +485,7 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                   </div>
                   <div className="mt-3 text-center">
                     <span className="inline-block px-5 py-1 bg-slate-100 font-bold text-sm border border-slate-300 rounded uppercase tracking-wider">
-                      SALE ORDER / INVOICE
+                      {isBill ? "SALE BILL" : "SALE ORDER / INVOICE"}
                     </span>
                   </div>
                 </div>
@@ -267,11 +525,11 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                   {/* Right Column: Order Details */}
                   <div className="col-span-12 sm:col-span-5 p-2.5 space-y-1">
                     <div className="flex">
-                      <span className="w-24 font-bold text-slate-700">Order No:</span>
+                      <span className="w-24 font-bold text-slate-700">{isBill ? "Bill No:" : "Order No:"}</span>
                       <span className="font-mono font-bold text-slate-900">{order.orderNumber}</span>
                     </div>
                     <div className="flex">
-                      <span className="w-24 font-bold text-slate-700">Order Date:</span>
+                      <span className="w-24 font-bold text-slate-700">{isBill ? "Bill Date:" : "Order Date:"}</span>
                       <span className="text-slate-800">{order.orderDate}</span>
                     </div>
                     <div className="flex">
@@ -486,10 +744,10 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                   )}
                   <h1 className="text-2xl font-bold text-slate-900 uppercase">{settings.pharmacyName}</h1>
                   <span className="px-3 py-0.5 bg-slate-100 rounded text-xs font-bold uppercase border border-slate-300">
-                    Purchase Order Slip
+                    {isBill ? "Sale Bill Slip" : "Purchase Order Slip"}
                   </span>
                   <p className="text-xs sm:text-sm text-slate-600">
-                    Order #{order.orderNumber} &bull; Date: {order.orderDate} &bull; Customer: {order.customerName}
+                    {isBill ? "Bill" : "Order"} #{order.orderNumber} &bull; Date: {order.orderDate} &bull; Customer: {order.customerName}
                   </p>
                 </div>
 
@@ -569,7 +827,7 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                   )}
                   <h1 className="text-xl font-bold uppercase">{settings.pharmacyName}</h1>
                   <div className="text-xs font-bold text-blue-300 tracking-wider uppercase">
-                    Official Purchase Order &bull; {order.orderNumber}
+                    {isBill ? "Official Sale Bill" : "Official Purchase Order"} &bull; {order.orderNumber}
                   </div>
                 </div>
 

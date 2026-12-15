@@ -36,6 +36,7 @@ import {
   CheckSquare,
   Square,
   Receipt,
+  FileText,
 } from "lucide-react";
 
 interface NewOrderViewProps {
@@ -52,6 +53,10 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({ onOpenReview }) => {
     removeDraftItem,
     deleteMultipleDraftItems,
     resetDraftOrder,
+    saleDocSelectionMode,
+    setSaleDocSelectionMode,
+    setDraftDocumentType,
+    syncDraftAutoDocType,
     recalculateOrder,
     settings,
     priceListVersions,
@@ -223,6 +228,21 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({ onOpenReview }) => {
       )
       .slice(0, 15);
   }, [sortedPastInvoices, prevInvoiceQuery]);
+
+  // Auto-select Bill vs Invoice when in Auto mode based on customer profile & payment terms
+  useEffect(() => {
+    if (saleDocSelectionMode === "auto") {
+      syncDraftAutoDocType();
+    }
+  }, [
+    saleDocSelectionMode,
+    draftOrder.customerCode,
+    draftOrder.customerLicenseNo,
+    draftOrder.customerNtn,
+    draftOrder.previousPendingAmount,
+    draftOrder.paymentStatus,
+    draftOrder.paymentMethod,
+  ]);
 
   // Close previous invoice dropdown when clicking outside
   useEffect(() => {
@@ -728,10 +748,10 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({ onOpenReview }) => {
             </div>
             <div>
               <h3 className="text-xs sm:text-sm font-bold text-slate-900">
-                Sell Stock from Previous Invoice #
+                Sell Stock from Previous Invoice / Bill #
               </h3>
               <p className="text-[11px] text-slate-500">
-                Enter or pick a previous Invoice # to auto-load all products &amp; customer info into this new sale order.
+                Enter or pick a previous Invoice or Bill # to auto-load all products &amp; customer info into this new sale.
               </p>
             </div>
           </div>
@@ -743,7 +763,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({ onOpenReview }) => {
                 id="input-sell-prev-invoice"
                 type="text"
                 autoComplete="off"
-                placeholder="Type Invoice # (e.g. ORD-2026-0001) or customer..."
+                placeholder="Type Invoice/Bill # (e.g. 485307) or customer..."
                 value={prevInvoiceQuery}
                 onFocus={() => setShowPrevInvoiceDropdown(true)}
                 onChange={(e) => {
@@ -907,22 +927,98 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({ onOpenReview }) => {
 
       {/* Customer / Pharmacy Details Form */}
       <section id="customer-order-info-card" className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm shrink-0">
-        <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
-          <div className="flex items-center gap-2 text-slate-800 font-semibold text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3 border-b border-slate-100 pb-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-slate-800 font-semibold text-sm">
             <Building2 className="w-4 h-4 text-blue-600" />
-            <span>Order & Customer Credentials</span>
-            <span className="hidden sm:inline text-[11px] font-normal text-slate-400">
-              (Auto-fills address, code, phone & pending dues on customer typing)
+            <span>
+              {draftOrder.documentType === "bill" ? "Sale Bill & Customer Details" : "Sale Invoice & Customer Details"}
+            </span>
+            <span
+              className={`font-mono text-[11px] font-bold px-2 py-0.5 rounded border ${
+                draftOrder.documentType === "bill"
+                  ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                  : "bg-blue-50 text-blue-700 border-blue-200"
+              }`}
+            >
+              {draftOrder.orderNumber}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowExtendedCustomerInfo(!showExtendedCustomerInfo)}
-            className="text-xs text-blue-600 hover:text-blue-700 font-medium flex items-center gap-1 cursor-pointer"
-          >
-            <span>{showExtendedCustomerInfo ? "Hide Extra Details" : "More Customer Details"}</span>
-            {showExtendedCustomerInfo ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </button>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Auto / Invoice / Bill Switcher */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <div
+                id="sale-doc-type-toggle"
+                className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-semibold"
+                role="group"
+                aria-label="Sale Document Type"
+              >
+                <button
+                  type="button"
+                  id="btn-doc-type-auto"
+                  onClick={() => setSaleDocSelectionMode("auto")}
+                  title="Auto-select: Cash/Counter → Bill, Registered Pharmacy/Credit → Invoice"
+                  className={`px-2.5 py-1 rounded-md flex items-center gap-1 transition-all cursor-pointer ${
+                    saleDocSelectionMode === "auto"
+                      ? "bg-emerald-600 text-white shadow-xs font-bold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Auto</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-doc-type-invoice"
+                  onClick={() => setDraftDocumentType("invoice")}
+                  className={`px-3 py-1 rounded-md flex items-center gap-1.5 transition-all cursor-pointer ${
+                    saleDocSelectionMode === "invoice" ||
+                    (saleDocSelectionMode !== "auto" && (draftOrder.documentType || "invoice") === "invoice")
+                      ? "bg-blue-600 text-white shadow-xs font-bold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Invoice</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-doc-type-bill"
+                  onClick={() => setDraftDocumentType("bill")}
+                  className={`px-3 py-1 rounded-md flex items-center gap-1.5 transition-all cursor-pointer ${
+                    saleDocSelectionMode === "bill" ||
+                    (saleDocSelectionMode !== "auto" && draftOrder.documentType === "bill")
+                      ? "bg-indigo-600 text-white shadow-xs font-bold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>Bill</span>
+                </button>
+              </div>
+              {saleDocSelectionMode === "auto" && (
+                <span
+                  id="auto-doc-mode-badge"
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                    draftOrder.documentType === "bill"
+                      ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                      : "bg-blue-50 text-blue-700 border-blue-200"
+                  }`}
+                >
+                  Auto &rarr; {draftOrder.documentType === "bill" ? "Bill (80mm)" : "Invoice (A4)"}
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowExtendedCustomerInfo(!showExtendedCustomerInfo)}
+              className="text-xs text-blue-600 hover:text-blue-700 font-medium flex items-center gap-1 cursor-pointer"
+            >
+              <span>{showExtendedCustomerInfo ? "Hide Extra Details" : "More Customer Details"}</span>
+              {showExtendedCustomerInfo ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1093,7 +1189,9 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({ onOpenReview }) => {
           </div>
 
           <div>
-            <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Order Date</label>
+            <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">
+              {draftOrder.documentType === "bill" ? "Bill Date" : "Invoice / Order Date"}
+            </label>
             <input
               id="input-order-date"
               type="date"
@@ -2104,52 +2202,105 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({ onOpenReview }) => {
       </section>
 
       {/* ACTION BUTTONS BAR */}
-      <div className="flex flex-wrap gap-3 justify-end shrink-0 mb-4 pt-1">
-        <button
-          type="button"
-          id="btn-reset-order"
-          onClick={() => {
-            if (draftOrder.items.length === 0) {
-              resetDraftOrder();
-              setPrevInvoiceQuery("");
-              setPrevInvoiceLowStockWarnings([]);
-              return;
-            }
-            setConfirmDeleteModal({
-              isOpen: true,
-              title: "Clear Order Draft",
-              message: `Are you sure you want to clear this draft order? All ${draftOrder.items.length} items will be removed.`,
-              confirmButtonText: "Yes, Clear Draft",
-              onConfirm: () => {
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0 mb-4 pt-1">
+        <div className="flex items-center gap-2 text-xs flex-wrap">
+          <span className="text-[11px] font-bold uppercase text-slate-500">Format:</span>
+          <div className="inline-flex items-center bg-white p-0.5 rounded-lg border border-slate-200 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setSaleDocSelectionMode("auto")}
+              className={`px-2.5 py-1.5 rounded-md font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                saleDocSelectionMode === "auto"
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Auto</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDraftDocumentType("invoice")}
+              className={`px-3 py-1.5 rounded-md font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                saleDocSelectionMode !== "auto" && (draftOrder.documentType || "invoice") === "invoice"
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Invoice</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDraftDocumentType("bill")}
+              className={`px-3 py-1.5 rounded-md font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                saleDocSelectionMode !== "auto" && draftOrder.documentType === "bill"
+                  ? "bg-indigo-600 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Receipt className="w-3.5 h-3.5" />
+              <span>Bill</span>
+            </button>
+          </div>
+          <span className="text-[11px] font-semibold text-slate-500">
+            Active: <strong className={draftOrder.documentType === "bill" ? "text-indigo-700" : "text-blue-700"}>
+              {draftOrder.documentType === "bill" ? "Bill (80mm)" : "Invoice (A4)"}
+            </strong>
+          </span>
+        </div>
+
+        <div className="flex flex-wrap gap-3 justify-end">
+          <button
+            type="button"
+            id="btn-reset-order"
+            onClick={() => {
+              if (draftOrder.items.length === 0) {
                 resetDraftOrder();
-                setSelectedItemIds([]);
                 setPrevInvoiceQuery("");
                 setPrevInvoiceLowStockWarnings([]);
-                setAutoFillNotification("✓ Order draft has been cleared.");
-                setTimeout(() => setAutoFillNotification(null), 3000);
-                setConfirmDeleteModal(null);
-              },
-            });
-          }}
-          className="px-6 py-3 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-50 transition-colors cursor-pointer shadow-xs"
-        >
-          RESET DRAFT
-        </button>
+                return;
+              }
+              setConfirmDeleteModal({
+                isOpen: true,
+                title: "Clear Order Draft",
+                message: `Are you sure you want to clear this draft order? All ${draftOrder.items.length} items will be removed.`,
+                confirmButtonText: "Yes, Clear Draft",
+                onConfirm: () => {
+                  resetDraftOrder();
+                  setSelectedItemIds([]);
+                  setPrevInvoiceQuery("");
+                  setPrevInvoiceLowStockWarnings([]);
+                  setAutoFillNotification("✓ Order draft has been cleared.");
+                  setTimeout(() => setAutoFillNotification(null), 3000);
+                  setConfirmDeleteModal(null);
+                },
+              });
+            }}
+            className="px-6 py-3 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-50 transition-colors cursor-pointer shadow-xs"
+          >
+            RESET DRAFT
+          </button>
 
-        <button
-          type="button"
-          id="btn-review-and-pdf"
-          disabled={draftOrder.items.length === 0}
-          onClick={onOpenReview}
-          className={`px-8 py-3 rounded-lg font-bold shadow-lg transition-all flex items-center gap-2 cursor-pointer ${
-            draftOrder.items.length > 0
-              ? "bg-green-600 hover:bg-green-700 text-white shadow-green-500/20 active:scale-95"
-              : "bg-slate-200 text-slate-400 cursor-not-allowed shadow-none"
-          }`}
-        >
-          <FileCheck className="w-5 h-5" />
-          <span>GENERATE INVOICE PDF</span>
-        </button>
+          <button
+            type="button"
+            id="btn-review-and-pdf"
+            disabled={draftOrder.items.length === 0}
+            onClick={onOpenReview}
+            className={`px-8 py-3 rounded-lg font-bold shadow-lg transition-all flex items-center gap-2 cursor-pointer ${
+              draftOrder.items.length > 0
+                ? draftOrder.documentType === "bill"
+                  ? "bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-500/20 active:scale-95"
+                  : "bg-green-600 hover:bg-green-700 text-white shadow-green-500/20 active:scale-95"
+                : "bg-slate-200 text-slate-400 cursor-not-allowed shadow-none"
+            }`}
+          >
+            <FileCheck className="w-5 h-5" />
+            <span>
+              {draftOrder.documentType === "bill" ? "GENERATE BILL PDF" : "GENERATE INVOICE PDF"}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* SMART PRODUCT MATCHING MODAL */}

@@ -398,7 +398,7 @@ export const ReturnsView: React.FC = () => {
     if (returnType === "Purchase Return") {
       if (!q) {
         setFormError(
-          "Please enter or select a Purchase # or Supplier Invoice # (e.g. PUR-2026-0001)."
+          "Please enter or select a Purchase # or Supplier Invoice # (e.g. 485307)."
         );
         return;
       }
@@ -436,7 +436,7 @@ export const ReturnsView: React.FC = () => {
     }
 
     if (!q) {
-      setFormError("Please enter or select a Sale Invoice # (e.g. ORD-2026-0001).");
+      setFormError("Please enter or select a Sale Invoice / Bill # (e.g. 485307).");
       return;
     }
 
@@ -1124,7 +1124,7 @@ export const ReturnsView: React.FC = () => {
                       <input
                         id="input-invoice-lookup"
                         type="text"
-                        placeholder="Type Invoice # (e.g. ORD-2026-0001) or Customer Name..."
+                        placeholder="Type Invoice / Bill # (e.g. 485307) or Customer Name..."
                         value={invoiceLookupQuery}
                         onFocus={() => setShowInvoiceDropdown(true)}
                         onChange={(e) => {
@@ -1337,7 +1337,7 @@ export const ReturnsView: React.FC = () => {
                       <input
                         id="input-purchase-invoice-lookup"
                         type="text"
-                        placeholder="Type Purchase # (e.g. PUR-2026-0001), Supplier Inv #, or Supplier Name..."
+                        placeholder="Type Purchase # (e.g. 485307), Supplier Inv #, or Supplier Name..."
                         value={invoiceLookupQuery}
                         onFocus={() => setShowInvoiceDropdown(true)}
                         onChange={(e) => {
@@ -1566,8 +1566,8 @@ export const ReturnsView: React.FC = () => {
                     type="text"
                     placeholder={
                       returnType === "Purchase Return"
-                        ? "e.g. PUR-2026-0001"
-                        : "e.g. ORD-2026-0001"
+                        ? "e.g. 485307"
+                        : "e.g. 485307"
                     }
                     value={referenceNumber}
                     onChange={(e) => setReferenceNumber(e.target.value)}

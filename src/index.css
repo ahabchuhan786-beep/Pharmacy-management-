@@ -57,7 +57,7 @@
     max-width: 100% !important;
   }
 
-  #printable-a4-sheet,
+  #printable-a4-sheet:not(.thermal-receipt-sheet),
   #inventory-printable-catalog,
   #printable-recovery-sheet:not(.compact-slip-sheet) {
     box-shadow: none !important;
@@ -69,14 +69,15 @@
     margin: 0 !important;
   }
 
+  #printable-a4-sheet.thermal-receipt-sheet,
   #printable-recovery-sheet.compact-slip-sheet {
     box-shadow: none !important;
+    border: none !important;
     width: 80mm !important;
     max-width: 80mm !important;
     min-height: auto !important;
-    padding: 4mm !important;
+    padding: 5mm !important;
     margin: 0 auto !important;
-    border: 1px dashed #64748b !important;
   }
 }
 

@@ -177,7 +177,7 @@ export const QuotationsView: React.FC = () => {
     const res = convertQuotationToOrder(quot.id);
     if (res.success && res.orderId) {
       const generatedOrder = res.order || orders.find((o) => o.id === res.orderId);
-      const orderNum = res.orderNumber || generatedOrder?.orderNumber || "ORD-NEW";
+      const orderNum = res.orderNumber || generatedOrder?.orderNumber || "485307";
       setConversionResult({
         success: true,
         type: "sale",
@@ -214,7 +214,7 @@ export const QuotationsView: React.FC = () => {
         success: true,
         type: "purchase",
         purchaseId: res.purchaseId,
-        purchaseNumber: res.purchaseNumber || "PUR-NEW",
+        purchaseNumber: res.purchaseNumber || "485307",
         message: `Quotation ${quot.quotationNumber} successfully converted to Purchase Order (${res.purchaseNumber})! Inventory stock has been updated.`,
       });
       setPurchasingQuotation(null);
@@ -2233,7 +2233,7 @@ const ConvertQuotationToPurchaseModal: React.FC<ConvertToPurchaseModalProps> = (
   const { currentProducts } = useApp();
 
   const [supplierName, setSupplierName] = useState(quotation.customerName || "");
-  const [supplierInvoiceNo, setSupplierInvoiceNo] = useState(`QT-${quotation.quotationNumber}`);
+  const [supplierInvoiceNo, setSupplierInvoiceNo] = useState(`${quotation.quotationNumber}`);
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().split("T")[0]);
   const [paymentStatus, setPaymentStatus] = useState<"Paid" | "Credit" | "Partial">("Paid");
   const [paymentMethod, setPaymentMethod] = useState<"Cash" | "Bank Transfer" | "Cheque" | "Credit">("Cash");
@@ -2334,7 +2334,7 @@ const ConvertQuotationToPurchaseModal: React.FC<ConvertToPurchaseModalProps> = (
     setFormError(null);
     onConfirmPurchase({
       supplierName: supplierName.trim(),
-      supplierInvoiceNo: supplierInvoiceNo.trim() || `QT-${quotation.quotationNumber}`,
+      supplierInvoiceNo: supplierInvoiceNo.trim() || `${quotation.quotationNumber}`,
       purchaseDate,
       paymentStatus,
       paymentMethod,

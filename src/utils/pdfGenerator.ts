@@ -43,14 +43,47 @@ export function getFormattedDateTime(dateString?: string): {
   };
 }
 
+export function getThermalReceiptTimestamp(order: Pick<Order, "orderDate" | "createdAt">): string {
+  const now = new Date();
+  let dateObj = now;
+  if (order.createdAt) {
+    const parsedCreated = new Date(order.createdAt);
+    if (!isNaN(parsedCreated.getTime())) {
+      dateObj = parsedCreated;
+    }
+  }
+
+  let day = String(dateObj.getDate()).padStart(2, "0");
+  let month = String(dateObj.getMonth() + 1).padStart(2, "0");
+  let year = String(dateObj.getFullYear());
+
+  if (order.orderDate && /^\d{4}-\d{2}-\d{2}$/.test(order.orderDate.trim())) {
+    const [y, m, d] = order.orderDate.trim().split("-");
+    year = y;
+    month = m;
+    day = d;
+  }
+
+  const hh = String(dateObj.getHours()).padStart(2, "0");
+  const mm = String(dateObj.getMinutes()).padStart(2, "0");
+  const ss = String(dateObj.getSeconds()).padStart(2, "0");
+  return `${day}/${month}/${year} ${hh}:${mm}:${ss}`;
+}
+
 export function generateOrderPdf(order: Order, settings: PharmacySettings): jsPDF {
+  const template =
+    order.pdfTemplate ||
+    (order.documentType === "bill" ? "thermal_bill" : settings.defaultPdfTemplate || "nafees_ak");
+
+  if (template === "thermal_bill" || (order.documentType === "bill" && !order.pdfTemplate)) {
+    return createThermalBillPdf(order, settings);
+  }
+
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "mm",
     format: "a4",
   });
-
-  const template = order.pdfTemplate || settings.defaultPdfTemplate || "nafees_ak";
 
   if (template === "simple_list") {
     renderSimpleListTemplate(doc, order, settings);
@@ -63,6 +96,282 @@ export function generateOrderPdf(order: Order, settings: PharmacySettings): jsPD
   return doc;
 }
 
+function createThermalBillPdf(order: Order, settings: PharmacySettings): jsPDF {
+  const pageWidth = 80;
+  const marginX = 4.5;
+  const rightEdge = pageWidth - marginX;
+  const printableWidth = pageWidth - marginX * 2; // 71mm
+  const centerX = pageWidth / 2;
+
+  const fmtAmt = (val: number) =>
+    (Number(val) || 0).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
+  // Compute data values matching the 5-column receipt math
+  const items = order.items || [];
+  let grossSum = 0;
+  let itemDiscSum = 0;
+  items.forEach((it) => {
+    const qty = Number(it.quantity) || 0;
+    const rate = Number(it.rate) || 0;
+    const lineGross = qty * rate;
+    const lineNet = Number(it.amount) ?? lineGross;
+    const lineDisc = Math.max(0, lineGross - lineNet);
+    grossSum += lineGross;
+    itemDiscSum += lineDisc;
+  });
+
+  const extraDiscount = Number(order.discount) || 0;
+  const totalDiscount = itemDiscSum + extraDiscount;
+  const totalTax = (Number(order.tax) || 0) + (Number(order.advanceTax) || 0);
+  const prevPending = Number(order.previousPendingAmount) || 0;
+  const invoiceNet = Math.max(0, grossSum - totalDiscount + totalTax);
+  const totalBalance = invoiceNet + prevPending;
+
+  const pharmacyTitle = (settings.pharmacyName || "NAFEES PHARMACY").trim().toUpperCase();
+  const addrStr = (settings.address || "").trim();
+  const phoneStr = (settings.phone || "").trim();
+  const billNo = (order.orderNumber || "485307").trim();
+  const timestamp = getThermalReceiptTimestamp(order);
+  const customerDisplay = (order.customerName || "").trim() || "CASH SALES";
+  const remarksStr = (order.notes || "").trim();
+  const refStr = (order.summaryNo || "").trim();
+  const salesmanStr = (order.salesman || settings.defaultSalesman || "ADNAN").trim().toUpperCase();
+  const footerStr =
+    (settings.thermalFooterText || "").trim() ||
+    `(Thank you for your business! ${settings.pharmacyName || "Pharmacy"}${
+      phoneStr ? `\nPh ${phoneStr}` : ""
+    })`;
+
+  // Measure using a scratch jsPDF instance so page height matches content tightly
+  const measureDoc = new jsPDF({ orientation: "portrait", unit: "mm", format: [80, 140] });
+
+  const renderOntoDoc = (doc: jsPDF, measureOnly: boolean): number => {
+    let y = 7.5;
+
+    // Header: Centered Pharmacy Name, Address, Phone
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12.5);
+    doc.setTextColor(15, 23, 42);
+    const titleLines = doc.splitTextToSize(pharmacyTitle, printableWidth);
+    titleLines.forEach((ln: string) => {
+      if (!measureOnly) doc.text(ln, centerX, y, { align: "center", baseline: "middle" });
+      y += 4.5;
+    });
+
+    if (addrStr) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8.2);
+      doc.setTextColor(30, 41, 59);
+      const addrLines = doc.splitTextToSize(addrStr, 54);
+      addrLines.forEach((ln: string) => {
+        if (!measureOnly) doc.text(ln, centerX, y, { align: "center", baseline: "middle" });
+        y += 3.4;
+      });
+    }
+
+    if (phoneStr) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8.2);
+      doc.setTextColor(30, 41, 59);
+      if (!measureOnly) {
+        doc.text(`Phone # ${phoneStr}`, centerX, y, { align: "center", baseline: "middle" });
+      }
+      y += 4.2;
+    }
+
+    y += 4.2;
+
+    // Metadata Row 1: No . {billNo}    DD/MM/YYYY HH:mm:ss
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.8);
+    doc.setTextColor(15, 23, 42);
+    if (!measureOnly) doc.text(`No . ${billNo}`, marginX, y, { baseline: "middle" });
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.2);
+    if (!measureOnly) doc.text(timestamp, rightEdge, y, { align: "right", baseline: "middle" });
+    y += 4.5;
+
+    // Metadata Row 2: M/s: {customer}
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.8);
+    const msLines = doc.splitTextToSize(`M/s: ${customerDisplay}`, printableWidth);
+    msLines.forEach((ln: string) => {
+      if (!measureOnly) doc.text(ln, marginX, y, { baseline: "middle" });
+      y += 3.8;
+    });
+
+    // Metadata Row 3: Remarks: ...      Ref.: ...
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.3);
+    const remarksLines = doc.splitTextToSize(`Remarks: ${remarksStr}`, 38);
+    const refLines = doc.splitTextToSize(`Ref.: ${refStr}`, 28);
+    const metaRows = Math.max(1, remarksLines.length, refLines.length);
+    for (let i = 0; i < metaRows; i++) {
+      if (!measureOnly) {
+        if (remarksLines[i]) doc.text(remarksLines[i], marginX, y, { baseline: "middle" });
+        if (refLines[i]) doc.text(refLines[i], 45.5, y, { baseline: "middle" });
+      }
+      y += 3.4;
+    }
+
+    y += 0.5;
+
+    const drawDottedRule = (ruleY: number) => {
+      if (measureOnly) return;
+      doc.setDrawColor(45, 55, 72);
+      doc.setLineWidth(0.22);
+      doc.setLineDashPattern([0.45, 0.7], 0);
+      doc.line(marginX, ruleY, rightEdge, ruleY);
+      doc.setLineDashPattern([], 0);
+    };
+
+    // Table Header with dotted top & bottom rules
+    drawDottedRule(y);
+    y += 2.7;
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.2);
+    doc.setTextColor(15, 23, 42);
+    const colQtyX = 34.5;
+    const colPriceX = 47.0;
+    const colDiscX = 56.8;
+    const colTotalX = rightEdge;
+
+    if (!measureOnly) {
+      doc.text("Item Name", marginX, y, { baseline: "middle" });
+      doc.text("Qty", colQtyX, y, { align: "right", baseline: "middle" });
+      doc.text("Price", colPriceX, y, { align: "right", baseline: "middle" });
+      doc.text("Disc", colDiscX, y, { align: "right", baseline: "middle" });
+      doc.text("Total", colTotalX, y, { align: "right", baseline: "middle" });
+    }
+
+    y += 2.1;
+    drawDottedRule(y);
+    y += 3.2;
+
+    // Item Rows
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.2);
+    items.forEach((it) => {
+      const qty = Number(it.quantity) || 0;
+      const rate = Number(it.rate) || 0;
+      const lineGross = qty * rate;
+      const lineNet = Number(it.amount) ?? lineGross;
+      const lineDisc = Math.max(0, lineGross - lineNet);
+
+      const nameLines = doc.splitTextToSize((it.productName || "").trim() || "Item", 25.0);
+      if (!measureOnly) {
+        nameLines.forEach((ln: string, li: number) => {
+          doc.text(ln, marginX, y + li * 3.4, { baseline: "middle" });
+        });
+        doc.text(String(qty), colQtyX, y, { align: "right", baseline: "middle" });
+        doc.text(rate.toFixed(2), colPriceX, y, { align: "right", baseline: "middle" });
+        if (lineDisc > 0.005) {
+          doc.text(lineDisc.toFixed(2), colDiscX, y, { align: "right", baseline: "middle" });
+        }
+        doc.text(lineNet.toFixed(2), colTotalX, y, { align: "right", baseline: "middle" });
+      }
+      y += Math.max(1, nameLines.length) * 3.4 + 1.1;
+    });
+
+    if (items.length === 0) {
+      y += 4;
+    }
+
+    // Dotted bottom border of items table
+    drawDottedRule(y - 0.3);
+    y += 3.2;
+
+    // Total items count
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.4);
+    if (!measureOnly) {
+      doc.text(`Total items: ${items.length}`, marginX, y, { baseline: "middle" });
+    }
+    y += 4.3;
+
+    // Gross Total & Disc
+    if (!measureOnly) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8.4);
+      doc.text("Gross Total :", 30.5, y, { baseline: "middle" });
+      doc.text(fmtAmt(grossSum), rightEdge, y, { align: "right", baseline: "middle" });
+    }
+    y += 4.3;
+
+    if (!measureOnly) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.4);
+      doc.text("Disc:", 38.5, y, { baseline: "middle" });
+      doc.text(fmtAmt(totalDiscount), rightEdge, y, { align: "right", baseline: "middle" });
+    }
+    y += 4.3;
+
+    if (totalTax > 0.005) {
+      if (!measureOnly) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.2);
+        doc.text("Tax:", 38.5, y, { baseline: "middle" });
+        doc.text(fmtAmt(totalTax), rightEdge, y, { align: "right", baseline: "middle" });
+      }
+      y += 4.0;
+    }
+
+    if (prevPending > 0.005) {
+      if (!measureOnly) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.2);
+        doc.text("Prev. Pending:", 30.5, y, { baseline: "middle" });
+        doc.text(fmtAmt(prevPending), rightEdge, y, { align: "right", baseline: "middle" });
+      }
+      y += 4.0;
+    }
+
+    y += 3.5;
+
+    // Salesman | Net Total. | Net Amount
+    if (!measureOnly) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8.6);
+      doc.text(salesmanStr, marginX, y, { baseline: "middle" });
+      doc.text("Net Total.", 32.5, y, { baseline: "middle" });
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(10.8);
+      doc.text(fmtAmt(totalBalance), rightEdge, y, { align: "right", baseline: "middle" });
+    }
+    y += 11.5;
+
+    // Bottom small note
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.4);
+    doc.setTextColor(51, 65, 85);
+    const footerParagraphs = footerStr.split(/\r?\n/);
+    footerParagraphs.forEach((para) => {
+      const wrapped = doc.splitTextToSize(para, printableWidth);
+      wrapped.forEach((ln: string) => {
+        if (!measureOnly) doc.text(ln, marginX, y, { baseline: "middle" });
+        y += 3.2;
+      });
+    });
+
+    return y;
+  };
+
+  const endY = renderOntoDoc(measureDoc, true);
+  const receiptHeight = Math.max(102, Math.ceil(endY + 7));
+  const finalDoc = new jsPDF({
+    orientation: "portrait",
+    unit: "mm",
+    format: [pageWidth, receiptHeight],
+  });
+  renderOntoDoc(finalDoc, false);
+  return finalDoc;
+}
+
 /**
  * Shared footer pagination stamp helper across all invoice templates
  */
@@ -71,7 +380,8 @@ function stampInvoicePageNumbers(
   margin: number,
   pageWidth: number,
   pageHeight: number,
-  fullDateTime: string
+  fullDateTime: string,
+  isBill = false
 ) {
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
@@ -81,7 +391,7 @@ function stampInvoicePageNumbers(
     doc.setTextColor(100, 116, 139);
     doc.text(`Printed: ${fullDateTime}`, margin, pageHeight - 5);
     doc.text(`Page ${p} of ${totalPages}`, pageWidth / 2, pageHeight - 5, { align: "center" });
-    doc.text("PharmaFlow Invoice", pageWidth - margin, pageHeight - 5, { align: "right" });
+    doc.text(isBill ? "PharmaFlow Bill" : "PharmaFlow Invoice", pageWidth - margin, pageHeight - 5, { align: "right" });
   }
 }
 
@@ -91,6 +401,7 @@ function stampInvoicePageNumbers(
  * [# | Item Description | Batch | Rate | Qty | Bon | Gross | Disc % | Net Amt]
  */
 function renderNafeesAkInvoiceTemplate(doc: jsPDF, order: Order, settings: PharmacySettings) {
+  const isBill = order.documentType === "bill";
   const pageWidth = 210;
   const pageHeight = 297;
   const margin = 10;
@@ -172,7 +483,7 @@ function renderNafeesAkInvoiceTemplate(doc: jsPDF, order: Order, settings: Pharm
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
   doc.setTextColor(15, 23, 42);
-  doc.text("SALE ORDER / INVOICE", pageWidth / 2, currentY + badgeH / 2, {
+  doc.text(isBill ? "SALE BILL" : "SALE ORDER / INVOICE", pageWidth / 2, currentY + badgeH / 2, {
     align: "center",
     baseline: "middle",
   });
@@ -235,8 +546,8 @@ function renderNafeesAkInvoiceTemplate(doc: jsPDF, order: Order, settings: Pharm
   const rightValX = rightX + 23;
   let rightY = infoBoxY + 4.5;
 
-  rightY = drawInfoRow("Order No.:", [order.orderNumber || "ORD-0001"], rightX, rightValX, rightY);
-  rightY = drawInfoRow("Order Date:", [dtInfo.formattedDate], rightX, rightValX, rightY);
+  rightY = drawInfoRow(isBill ? "Bill No.:" : "Order No.:", [order.orderNumber || "485307"], rightX, rightValX, rightY);
+  rightY = drawInfoRow(isBill ? "Bill Date:" : "Order Date:", [dtInfo.formattedDate], rightX, rightValX, rightY);
   rightY = drawInfoRow("Salesman:", [order.salesman || settings.defaultSalesman || "ADNAN"], rightX, rightValX, rightY);
   drawInfoRow("Price List:", priceLines, rightX, rightValX, rightY);
 
@@ -277,7 +588,7 @@ function renderNafeesAkInvoiceTemplate(doc: jsPDF, order: Order, settings: Pharm
     doc.setFontSize(11);
     doc.setTextColor(15, 23, 42);
     doc.text(
-      `${(settings.pharmacyName || "AK PHARMACY").toUpperCase()} — SALE ORDER / INVOICE (Cont. Pg ${pageNumber})`,
+      `${(settings.pharmacyName || "AK PHARMACY").toUpperCase()} — ${isBill ? "SALE BILL" : "SALE ORDER / INVOICE"} (Cont. Pg ${pageNumber})`,
       pageWidth / 2,
       margin + 4.8,
       { align: "center", baseline: "middle" }
@@ -287,7 +598,7 @@ function renderNafeesAkInvoiceTemplate(doc: jsPDF, order: Order, settings: Pharm
     doc.setFontSize(8.5);
     doc.setTextColor(51, 65, 85);
     doc.text(
-      `Order #: ${order.orderNumber}   |   Date: ${dtInfo.formattedDate}   |   Customer: ${
+      `${isBill ? "Bill" : "Order"} #: ${order.orderNumber}   |   Date: ${dtInfo.formattedDate}   |   Customer: ${
         order.customerName || "Counter Sale"
       }`,
       pageWidth / 2,
@@ -456,7 +767,7 @@ function renderNafeesAkInvoiceTemplate(doc: jsPDF, order: Order, settings: Pharm
     doc.setFontSize(11);
     doc.setTextColor(15, 23, 42);
     doc.text(
-      `${(settings.pharmacyName || "AK PHARMACY").toUpperCase()} — INVOICE SUMMARY (Pg ${pageCount})`,
+      `${(settings.pharmacyName || "AK PHARMACY").toUpperCase()} — ${isBill ? "BILL SUMMARY" : "INVOICE SUMMARY"} (Pg ${pageCount})`,
       pageWidth / 2,
       margin + 5,
       { align: "center", baseline: "middle" }
@@ -465,7 +776,7 @@ function renderNafeesAkInvoiceTemplate(doc: jsPDF, order: Order, settings: Pharm
     doc.setFontSize(8.5);
     doc.setTextColor(51, 65, 85);
     doc.text(
-      `Order #: ${order.orderNumber}   |   Date: ${dtInfo.formattedDate}   |   Customer: ${order.customerName || "Counter Sale"}`,
+      `${isBill ? "Bill" : "Order"} #: ${order.orderNumber}   |   Date: ${dtInfo.formattedDate}   |   Customer: ${order.customerName || "Counter Sale"}`,
       pageWidth / 2,
       margin + 10.2,
       { align: "center", baseline: "middle" }
@@ -474,7 +785,7 @@ function renderNafeesAkInvoiceTemplate(doc: jsPDF, order: Order, settings: Pharm
   }
 
   renderTotalsAndFooter(doc, order, settings, currentY, margin, printableWidth, pageWidth, totalQty, dtInfo);
-  stampInvoicePageNumbers(doc, margin, pageWidth, pageHeight, dtInfo.fullDateTime);
+  stampInvoicePageNumbers(doc, margin, pageWidth, pageHeight, dtInfo.fullDateTime, isBill);
 }
 
 /**
@@ -703,6 +1014,7 @@ function renderTotalsAndFooter(
  * 2. SIMPLE ORDER LIST TEMPLATE (Centered & Enlarged Typography)
  */
 function renderSimpleListTemplate(doc: jsPDF, order: Order, settings: PharmacySettings) {
+  const isBill = order.documentType === "bill";
   const pageWidth = 210;
   const pageHeight = 297;
   const margin = 10;
@@ -735,13 +1047,13 @@ function renderSimpleListTemplate(doc: jsPDF, order: Order, settings: PharmacySe
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10.5);
   doc.setTextColor(51, 65, 85);
-  doc.text("PURCHASE ORDER SLIP", pageWidth / 2, currentY, { align: "center", baseline: "middle" });
+  doc.text(isBill ? "SALE BILL SLIP" : "PURCHASE ORDER SLIP", pageWidth / 2, currentY, { align: "center", baseline: "middle" });
   currentY += 5.5;
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(71, 85, 105);
-  const metaText = `Order #: ${order.orderNumber}   |   Date: ${dtInfo.fullDateTime}   |   Customer: ${
+  const metaText = `${isBill ? "Bill" : "Order"} #: ${order.orderNumber}   |   Date: ${dtInfo.fullDateTime}   |   Customer: ${
     order.customerName || "Counter Sale"
   }`;
   const metaLines = doc.splitTextToSize(metaText, printableWidth - 6);
@@ -809,7 +1121,7 @@ function renderSimpleListTemplate(doc: jsPDF, order: Order, settings: PharmacySe
       doc.setFontSize(11.5);
       doc.setTextColor(15, 23, 42);
       doc.text(
-        `${(settings.pharmacyName || "AK Pharmacy").toUpperCase()} — Order #${order.orderNumber} (Pg ${pageNum})`,
+        `${(settings.pharmacyName || "AK Pharmacy").toUpperCase()} — ${isBill ? "Bill" : "Order"} #${order.orderNumber} (Pg ${pageNum})`,
         pageWidth / 2,
         currentY,
         { align: "center", baseline: "middle" }
@@ -953,13 +1265,14 @@ function renderSimpleListTemplate(doc: jsPDF, order: Order, settings: PharmacySe
     }
   }
 
-  stampInvoicePageNumbers(doc, margin, pageWidth, pageHeight, dtInfo.fullDateTime);
+  stampInvoicePageNumbers(doc, margin, pageWidth, pageHeight, dtInfo.fullDateTime, isBill);
 }
 
 /**
  * 3. PROFESSIONAL PURCHASE ORDER TEMPLATE (Centered & Enlarged Typography)
  */
 function renderProfessionalPoTemplate(doc: jsPDF, order: Order, settings: PharmacySettings) {
+  const isBill = order.documentType === "bill";
   const pageWidth = 210;
   const pageHeight = 297;
   const margin = 10;
@@ -988,7 +1301,7 @@ function renderProfessionalPoTemplate(doc: jsPDF, order: Order, settings: Pharma
       doc.setFont("helvetica", "bold");
       doc.setFontSize(9.5);
       doc.setTextColor(147, 197, 253);
-      doc.text("OFFICIAL PURCHASE ORDER", pageWidth / 2, currentY + 22.8, {
+      doc.text(isBill ? "OFFICIAL SALE BILL" : "OFFICIAL PURCHASE ORDER", pageWidth / 2, currentY + 22.8, {
         align: "center",
         baseline: "middle",
       });
@@ -1005,7 +1318,7 @@ function renderProfessionalPoTemplate(doc: jsPDF, order: Order, settings: Pharma
     });
     doc.setFontSize(10);
     doc.setTextColor(147, 197, 253);
-    doc.text("OFFICIAL PURCHASE ORDER", pageWidth / 2, currentY + 13.5, {
+    doc.text(isBill ? "OFFICIAL SALE BILL" : "OFFICIAL PURCHASE ORDER", pageWidth / 2, currentY + 13.5, {
       align: "center",
       baseline: "middle",
     });
@@ -1047,7 +1360,7 @@ function renderProfessionalPoTemplate(doc: jsPDF, order: Order, settings: Pharma
   doc.text(order.customerName || "COUNTER SALE", rightBX + 3, currentY + 9.5, { baseline: "middle" });
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8.5);
-  doc.text(`PO Number: ${order.orderNumber}  |  Date: ${dtInfo.formattedDate}`, rightBX + 3, currentY + 14, {
+  doc.text(`${isBill ? "Bill" : "PO"} Number: ${order.orderNumber}  |  Date: ${dtInfo.formattedDate}`, rightBX + 3, currentY + 14, {
     baseline: "middle",
   });
   doc.text(`Sales Representative: ${order.salesman || "ADNAN"}`, rightBX + 3, currentY + 18.5, {
@@ -1113,7 +1426,7 @@ function renderProfessionalPoTemplate(doc: jsPDF, order: Order, settings: Pharma
       doc.setFontSize(11.5);
       doc.setTextColor(15, 23, 42);
       doc.text(
-        `${(settings.pharmacyName || "AK PHARMACY SUPPLIES").toUpperCase()} — PO #${order.orderNumber} (Pg ${poPage})`,
+        `${(settings.pharmacyName || "AK PHARMACY SUPPLIES").toUpperCase()} — ${isBill ? "Bill" : "PO"} #${order.orderNumber} (Pg ${poPage})`,
         pageWidth / 2,
         currentY,
         { align: "center", baseline: "middle" }
@@ -1256,7 +1569,7 @@ function renderProfessionalPoTemplate(doc: jsPDF, order: Order, settings: Pharma
     }
   }
 
-  stampInvoicePageNumbers(doc, margin, pageWidth, pageHeight, dtInfo.fullDateTime);
+  stampInvoicePageNumbers(doc, margin, pageWidth, pageHeight, dtInfo.fullDateTime, isBill);
 }
 
 export type InventoryPdfPriceMode = "both" | "purchase_only" | "sale_only" | "stock_by_name";

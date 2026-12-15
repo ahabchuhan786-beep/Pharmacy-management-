@@ -6,9 +6,12 @@ import {
   MonthlyProfitDistribution,
   Order,
   OrderItem,
+  PdfTemplateId,
   PharmacySettings,
   PriceListVersion,
   Product,
+  SaleDocumentType,
+  SaleDocumentAutoMode,
   PurchaseOrder,
   PurchaseItem,
   ReturnRecord,
@@ -98,6 +101,14 @@ interface AppContextType {
   ) => void;
   draftOrder: Order;
   setDraftOrder: React.Dispatch<React.SetStateAction<Order>>;
+  saleDocSelectionMode: SaleDocumentAutoMode;
+  setSaleDocSelectionMode: (mode: SaleDocumentAutoMode) => void;
+  setDraftDocumentType: (docType: SaleDocumentType) => void;
+  syncDraftAutoDocType: (overrideDraft?: Order) => void;
+  updateOrderDocumentMeta: (
+    orderId: string,
+    updates: Partial<Pick<Order, "documentType" | "pdfTemplate" | "status">>
+  ) => Order | null;
   resetDraftOrder: () => void;
   addItemToDraft: (productName: string, rate: number, quantity: number, productId?: string) => { success: boolean; error?: string };
   updateDraftItem: (itemId: string, updates: Partial<OrderItem>) => { success: boolean; error?: string };
@@ -304,6 +315,56 @@ const normalizeStockKey = (val?: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+const BASE_DOC_NUMBER = 485306; // First new Bill/Invoice/Purchase/Quotation becomes 485307
+
+const getNextNumericDocNumber = (existingNumbers: Array<string | undefined>): string => {
+  let maxNum = BASE_DOC_NUMBER;
+  existingNumbers.forEach((val) => {
+    const trimmed = (val || "").trim();
+    if (!trimmed) return;
+    if (/^\d+$/.test(trimmed)) {
+      const n = parseInt(trimmed, 10);
+      if (!isNaN(n) && n > maxNum) maxNum = n;
+    } else {
+      const m = trimmed.match(/(\d+)$/);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (!isNaN(n) && n >= 100000 && n > maxNum) maxNum = n;
+      }
+    }
+  });
+  return String(maxNum + 1);
+};
+
+export const resolveAutoSaleDocumentType = (
+  orderLike: Partial<Order>,
+  mode: SaleDocumentAutoMode = "auto"
+): SaleDocumentType => {
+  if (mode === "bill") return "bill";
+  if (mode === "invoice") return "invoice";
+  const hasRegisteredDetails = Boolean(
+    (orderLike.customerCode || "").trim() ||
+      (orderLike.customerLicenseNo || "").trim() ||
+      (orderLike.customerNtn || "").trim()
+  );
+  const hasCreditOrPending =
+    (Number(orderLike.previousPendingAmount) || 0) > 0 ||
+    orderLike.paymentStatus === "Partial" ||
+    orderLike.paymentStatus === "Unpaid" ||
+    (Boolean(orderLike.paymentMethod) && orderLike.paymentMethod !== "Cash");
+  return hasRegisteredDetails || hasCreditOrPending ? "invoice" : "bill";
+};
+
+export const resolveTemplateForDocType = (
+  docType: SaleDocumentType,
+  preferredTemplate?: PdfTemplateId
+): PdfTemplateId => {
+  if (docType === "bill") return "thermal_bill";
+  return preferredTemplate && preferredTemplate !== "thermal_bill"
+    ? preferredTemplate
+    : "nafees_ak";
+};
+
 const safeSetStorage = (key: string, value: string): void => {
   try {
     localStorage.setItem(key, value);
@@ -499,7 +560,7 @@ const loadAccountDatasetFromStorage = (accountId: string): AccountDataset => {
     return defaultFallback;
   };
 
-  return {
+  const rawDataset: AccountDataset = {
     settings,
     priceListVersions,
     activeVersionId,
@@ -513,6 +574,173 @@ const loadAccountDatasetFromStorage = (accountId: string): AccountDataset => {
     quotations: readArray<Quotation>(QUOTATIONS_KEY, INITIAL_QUOTATIONS),
     stockAdjustments: readArray<StockAdjustment>(STOCK_ADJUSTMENTS_KEY, INITIAL_STOCK_ADJUSTMENTS),
     recoveries: readArray<RecoveryRecord>(RECOVERIES_KEY, INITIAL_RECOVERIES),
+  };
+
+  return normalizeAccountDatasetDocNumbers(rawDataset);
+};
+
+const normalizeLegacySeqGroup = <T,>(
+  items: T[],
+  getNum: (item: T) => string | undefined,
+  legacyRegex: RegExp
+): { map: Map<string, string> } => {
+  const used = new Set<number>();
+  const legacyEntries: Array<{ raw: string; seq: number }> = [];
+
+  items.forEach((item) => {
+    const raw = (getNum(item) || "").trim();
+    if (!raw) return;
+    if (/^\d+$/.test(raw)) {
+      used.add(parseInt(raw, 10));
+    } else {
+      const m = raw.match(legacyRegex);
+      if (m) {
+        const seq = parseInt(m[m.length - 1], 10);
+        if (!isNaN(seq)) {
+          legacyEntries.push({ raw, seq });
+        }
+      }
+    }
+  });
+
+  const map = new Map<string, string>();
+  if (legacyEntries.length === 0) return { map };
+
+  const maxSeq = Math.max(...legacyEntries.map((e) => e.seq));
+  const sorted = [...legacyEntries].sort((a, b) => b.seq - a.seq);
+
+  sorted.forEach(({ raw, seq }) => {
+    if (map.has(raw)) return;
+    let candidate = BASE_DOC_NUMBER - (maxSeq - seq);
+    while (used.has(candidate)) {
+      candidate -= 1;
+    }
+    used.add(candidate);
+    map.set(raw, String(candidate));
+  });
+
+  return { map };
+};
+
+const normalizeAccountDatasetDocNumbers = (dataset: AccountDataset): AccountDataset => {
+  const orderNorm = normalizeLegacySeqGroup(
+    dataset.orders || [],
+    (o) => o.orderNumber,
+    /^(?:ORD|BILL)-\d{4}-(\d+)$/i
+  );
+  const purchaseNorm = normalizeLegacySeqGroup(
+    dataset.purchases || [],
+    (p) => p.purchaseNumber,
+    /^PUR-\d{4}-(\d+)$/i
+  );
+  const quotationNorm = normalizeLegacySeqGroup(
+    dataset.quotations || [],
+    (q) => q.quotationNumber,
+    /^QT-\d{4}-(\d+)$/i
+  );
+
+  if (
+    orderNorm.map.size === 0 &&
+    purchaseNorm.map.size === 0 &&
+    quotationNorm.map.size === 0
+  ) {
+    return dataset;
+  }
+
+  const allMap = new Map<string, string>([
+    ...orderNorm.map.entries(),
+    ...purchaseNorm.map.entries(),
+    ...quotationNorm.map.entries(),
+  ]);
+
+  const replaceTokens = (val?: string): string => {
+    if (!val) return "";
+    let out = val;
+    allMap.forEach((nextNum, oldNum) => {
+      if (out.includes(oldNum)) {
+        out = out.split(oldNum).join(nextNum);
+      }
+    });
+    // Replace any remaining unlinked legacy PUR-/ORD-/QT- token with a clean 6-digit number
+    out = out.replace(/\b(?:ORD|BILL|PUR|QT)-\d{4}-(\d+)\b/gi, (_, digits) => {
+      const seq = parseInt(digits, 10) || 1;
+      return String(BASE_DOC_NUMBER - Math.max(0, 10 - seq));
+    });
+    return out;
+  };
+
+  const orders = (dataset.orders || []).map((o) => {
+    const mapped = orderNorm.map.get((o.orderNumber || "").trim());
+    const docType: SaleDocumentType =
+      o.documentType ||
+      ((o.orderNumber || "").trim().toUpperCase().startsWith("BILL-") ? "bill" : "invoice");
+    return {
+      ...o,
+      orderNumber: mapped || o.orderNumber,
+      documentType: docType,
+      pdfTemplate:
+        o.pdfTemplate ||
+        (docType === "bill" ? "thermal_bill" : dataset.settings.defaultPdfTemplate || "nafees_ak"),
+      summaryNo: o.summaryNo ? replaceTokens(o.summaryNo) : o.summaryNo,
+      notes: o.notes ? replaceTokens(o.notes) : o.notes,
+    };
+  });
+
+  const purchases = (dataset.purchases || []).map((p) => {
+    const mapped = purchaseNorm.map.get((p.purchaseNumber || "").trim());
+    let supplierInv = p.supplierInvoiceNo || "";
+    if (/^QT-/i.test(supplierInv)) {
+      supplierInv = replaceTokens(supplierInv).replace(/^QT-QT-/i, "").replace(/^QT-/i, "");
+    }
+    return {
+      ...p,
+      purchaseNumber: mapped || p.purchaseNumber,
+      supplierInvoiceNo: supplierInv,
+      notes: p.notes ? replaceTokens(p.notes) : p.notes,
+    };
+  });
+
+  const quotations = (dataset.quotations || []).map((q) => {
+    const mapped = quotationNorm.map.get((q.quotationNumber || "").trim());
+    const convOrd = q.convertedOrderId
+      ? orders.find((o) => o.id === q.convertedOrderId)?.orderNumber
+      : undefined;
+    const convPur =
+      (q.convertedPurchaseId
+        ? purchases.find((p) => p.id === q.convertedPurchaseId)?.purchaseNumber
+        : undefined) ||
+      (q.convertedPurchaseNumber ? replaceTokens(q.convertedPurchaseNumber) : undefined);
+    return {
+      ...q,
+      quotationNumber: mapped || q.quotationNumber,
+      convertedPurchaseNumber: convPur,
+      notes: q.notes ? replaceTokens(q.notes) : q.notes,
+      // preserve optional field reference if any
+      ...(convOrd ? { convertedOrderNumber: convOrd } : {}),
+    } as Quotation;
+  });
+
+  const returns = (dataset.returns || []).map((r) => ({
+    ...r,
+    referenceNumber: replaceTokens(r.referenceNumber),
+    notes: r.notes ? replaceTokens(r.notes) : r.notes,
+  }));
+
+  const recoveries = (dataset.recoveries || []).map((rec) => ({
+    ...rec,
+    appliedOrderDeductions: (rec.appliedOrderDeductions || []).map((d) => ({
+      ...d,
+      orderNumber: orderNorm.map.get((d.orderNumber || "").trim()) || d.orderNumber,
+    })),
+  }));
+
+  return {
+    ...dataset,
+    orders,
+    purchases,
+    quotations,
+    returns,
+    recoveries,
   };
 };
 
@@ -655,17 +883,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return `${prefix}${String(maxSeq + 1).padStart(4, "0")}`;
   };
 
-  // Generate Next Order Number (always max existing sequence + 1 so numbers never duplicate)
-  const generateNextOrderNumber = (currentOrders: Order[]): string =>
-    getNextSequenceNumber(currentOrders.map((o) => o.orderNumber), "ORD");
+  // Generate Next Order / Bill Number (pure 6-digit numeric sequence starting 485307)
+  const generateNextOrderNumber = (
+    currentOrders: Order[],
+    _docType: SaleDocumentType = "invoice"
+  ): string => getNextNumericDocNumber(currentOrders.map((o) => o.orderNumber));
 
   // Generate Next Quotation Number
   const generateNextQuotationNumber = (): string =>
-    getNextSequenceNumber(quotationsRef.current.map((q) => q.quotationNumber), "QT");
+    getNextNumericDocNumber(quotationsRef.current.map((q) => q.quotationNumber));
 
   // Generate Next Purchase Number
   const generateNextPurchaseNumber = (): string =>
-    getNextSequenceNumber(purchasesRef.current.map((p) => p.purchaseNumber), "PUR");
+    getNextNumericDocNumber(purchasesRef.current.map((p) => p.purchaseNumber));
 
   // Generate Next Return Number
   const generateNextReturnNumber = (): string =>
@@ -695,13 +925,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return `${prefix}${String(maxSeq + 1).padStart(4, "0")}`;
   };
 
+  const [saleDocSelectionMode, setSaleDocSelectionModeState] = useState<SaleDocumentAutoMode>(
+    () => initialDataset.settings.defaultSaleDocumentMode || "auto"
+  );
+
   // Draft Order State
-  const createBlankDraft = (ordersSnapshot?: Order[]): Order => {
+  const createBlankDraft = (
+    ordersSnapshot?: Order[],
+    docTypeOverride?: SaleDocumentType
+  ): Order => {
     const today = new Date().toISOString().split("T")[0];
     const activeVer = priceListVersions.find((v) => v.id === activeVersionId) || priceListVersions[0];
+    const mode = settings.defaultSaleDocumentMode || "auto";
+    const resolvedDocType: SaleDocumentType =
+      docTypeOverride ||
+      resolveAutoSaleDocumentType({ paymentMethod: "Cash", paymentStatus: "Paid" }, mode);
+    const resolvedTemplate = resolveTemplateForDocType(
+      resolvedDocType,
+      settings.defaultPdfTemplate
+    );
+
     return {
       id: "draft-" + Date.now(),
-      orderNumber: generateNextOrderNumber(ordersSnapshot || orders),
+      orderNumber: generateNextOrderNumber(ordersSnapshot || orders, resolvedDocType),
+      documentType: resolvedDocType,
       customerName: "",
       customerCode: "",
       customerAddress: "",
@@ -729,14 +976,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       dueDate: "",
       paymentNotes: "",
       priceListVersion: activeVer ? activeVer.versionName : "Price List v1",
-      pdfTemplate: settings.defaultPdfTemplate || "nafees_ak",
+      pdfTemplate: resolvedTemplate,
       status: "Draft",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
   };
 
-  const [draftOrder, setDraftOrder] = useState<Order>(createBlankDraft);
+  const [draftOrder, setDraftOrder] = useState<Order>(() => createBlankDraft());
 
   // Recalculate order totals whenever items, discount, tax, or previous pending change
   const recalculateOrder = (order: Order): Order => {
@@ -869,7 +1116,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [recoveries, activeAccountId]);
 
   const updateSettings = (newSettings: Partial<PharmacySettings>) => {
-    setSettings((prev) => ({ ...prev, ...newSettings }));
+    setSettings((prev) => {
+      const merged = { ...prev, ...newSettings };
+      if (newSettings.defaultSaleDocumentMode) {
+        const nextMode = newSettings.defaultSaleDocumentMode;
+        setSaleDocSelectionModeState(nextMode);
+        setDraftOrder((draftPrev) => {
+          if (draftPrev.items.length > 0 || !draftPrev.id?.startsWith("draft-")) return draftPrev;
+          const nextDoc = resolveAutoSaleDocumentType(draftPrev, nextMode);
+          return {
+            ...draftPrev,
+            documentType: nextDoc,
+            pdfTemplate: resolveTemplateForDocType(nextDoc, merged.defaultPdfTemplate),
+          };
+        });
+      }
+      return merged;
+    });
   };
 
   const getApiHeaders = (includeJson = true): Record<string, string> =>
@@ -1076,7 +1339,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Order Draft Management
   const resetDraftOrder = () => {
+    setSaleDocSelectionModeState(settings.defaultSaleDocumentMode || "auto");
     setDraftOrder(createBlankDraft());
+  };
+
+  const setSaleDocSelectionMode = (mode: SaleDocumentAutoMode) => {
+    setSaleDocSelectionModeState(mode);
+    setDraftOrder((prev) => {
+      const nextDoc = resolveAutoSaleDocumentType(prev, mode);
+      const nextTpl = resolveTemplateForDocType(nextDoc, settings.defaultPdfTemplate);
+      if ((prev.documentType || "invoice") === nextDoc && prev.pdfTemplate === nextTpl) {
+        return prev;
+      }
+      return {
+        ...prev,
+        documentType: nextDoc,
+        pdfTemplate: nextTpl,
+      };
+    });
+  };
+
+  const setDraftDocumentType = (docType: SaleDocumentType) => {
+    setSaleDocSelectionModeState(docType);
+    setDraftOrder((prev) => {
+      const nextTpl = resolveTemplateForDocType(docType, settings.defaultPdfTemplate);
+      return {
+        ...prev,
+        documentType: docType,
+        pdfTemplate: nextTpl,
+      };
+    });
+  };
+
+  const syncDraftAutoDocType = (overrideDraft?: Order) => {
+    if (saleDocSelectionMode !== "auto") return;
+    setDraftOrder((prev) => {
+      const target = overrideDraft || prev;
+      const autoDoc = resolveAutoSaleDocumentType(target, "auto");
+      const nextTpl = resolveTemplateForDocType(autoDoc, settings.defaultPdfTemplate);
+      if ((prev.documentType || "invoice") === autoDoc && prev.pdfTemplate === nextTpl) {
+        return prev;
+      }
+      return {
+        ...prev,
+        documentType: autoDoc,
+        pdfTemplate: nextTpl,
+      };
+    });
   };
 
   // Active catalog lookup sets to guard against cross-product ID collisions
@@ -1382,10 +1691,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ? `ord-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`
       : finalOrder.id;
 
+    const docType: SaleDocumentType = finalOrder.documentType || "invoice";
     const orderToProcess: Order = {
       ...finalOrder,
       id: persistentId,
-      orderNumber: finalOrder.orderNumber || generateNextOrderNumber(ordersRef.current),
+      documentType: docType,
+      pdfTemplate: finalOrder.pdfTemplate || resolveTemplateForDocType(docType, settings.defaultPdfTemplate),
+      orderNumber: finalOrder.orderNumber || generateNextOrderNumber(ordersRef.current, docType),
     };
 
     const recalculated = recalculateOrder(orderToProcess);
@@ -1448,8 +1760,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ordersRef.current = updatedOrdersList;
     setOrders(updatedOrdersList);
 
-    // Reset draft order immediately with updated ordersSnapshot so next invoice gets next sequential #
+    // Reset draft order immediately with updated ordersSnapshot so next order gets next sequential #
     if (isNewDraft || draftOrder.id === finalOrder.id) {
+      setSaleDocSelectionModeState(settings.defaultSaleDocumentMode || "auto");
       setDraftOrder(createBlankDraft(updatedOrdersList));
     }
 
@@ -1604,11 +1917,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const existing = orders.find((o) => o.id === orderId);
     if (!existing) return null;
 
-    const newOrderNumber = generateNextOrderNumber(orders);
+    const docType: SaleDocumentType = existing.documentType || "invoice";
+    const newOrderNumber = generateNextOrderNumber(orders, docType);
     const duplicated: Order = recalculateOrder({
       ...existing,
       id: `draft-${Date.now()}`,
       orderNumber: newOrderNumber,
+      documentType: docType,
+      pdfTemplate: resolveTemplateForDocType(docType, existing.pdfTemplate || settings.defaultPdfTemplate),
       orderDate: new Date().toISOString().split("T")[0],
       status: "Draft",
       previousPendingAmount: 0,
@@ -1623,6 +1939,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       })),
     });
 
+    setSaleDocSelectionModeState(docType);
     setDraftOrder(duplicated);
     setActiveNavTab("new-order");
     return duplicated;
@@ -1668,10 +1985,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       draftOrder.id && draftOrder.id.startsWith("draft-")
         ? draftOrder.id
         : `draft-${Date.now()}`;
+    const resolvedDocType: SaleDocumentType =
+      mode === "append" ? draftOrder.documentType || "invoice" : source.documentType || "invoice";
     const freshOrderNumber =
       draftOrder.id && draftOrder.id.startsWith("draft-") && draftOrder.orderNumber
         ? draftOrder.orderNumber
-        : generateNextOrderNumber(orders);
+        : generateNextOrderNumber(orders, resolvedDocType);
 
     const clonedItems: OrderItem[] = source.items.map((it, idx) => {
       const qty = Number(it.quantity) || 1;
@@ -1725,10 +2044,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? draftOrder.carriedLedgerPending || 0
         : autoPending;
 
-    const nextDraft = recalculateOrder({
+    const nextDraftDoc = recalculateOrder({
       ...(mode === "append" ? draftOrder : source),
       id: freshDraftId,
       orderNumber: freshOrderNumber,
+      documentType: resolvedDocType,
+      pdfTemplate: resolveTemplateForDocType(
+        resolvedDocType,
+        (mode === "append" ? draftOrder.pdfTemplate : source.pdfTemplate) || settings.defaultPdfTemplate
+      ),
       orderDate: mode === "append" ? draftOrder.orderDate || today : today,
       customerName: targetCustName,
       customerCode:
@@ -1770,7 +2094,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updatedAt: new Date().toISOString(),
     });
 
-    setDraftOrder(nextDraft);
+    setDraftOrder(nextDraftDoc);
     return {
       success: true,
       sourceOrder: source,
@@ -1780,7 +2104,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Load existing order into draft for editing
   const loadOrderIntoDraft = (order: Order) => {
-    setDraftOrder(order);
+    const docType: SaleDocumentType = order.documentType || "invoice";
+    setSaleDocSelectionModeState(docType);
+    setDraftOrder({
+      ...order,
+      documentType: docType,
+      pdfTemplate: order.pdfTemplate || resolveTemplateForDocType(docType, settings.defaultPdfTemplate),
+    });
     setActiveNavTab("new-order");
   };
 
@@ -1863,6 +2193,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return ord;
       })
     );
+  };
+
+  // Update Order Document Metadata (e.g., Invoice/Bill type or PDF template) safely without altering draft
+  const updateOrderDocumentMeta = (
+    orderId: string,
+    updates: Partial<Pick<Order, "documentType" | "pdfTemplate" | "status">>
+  ): Order | null => {
+    let updatedOrder: Order | null = null;
+    const nowIso = new Date().toISOString();
+    const nextList = ordersRef.current.map((ord) => {
+      if (ord.id === orderId) {
+        updatedOrder = {
+          ...ord,
+          ...updates,
+          updatedAt: nowIso,
+        };
+        return updatedOrder;
+      }
+      return ord;
+    });
+
+    if (updatedOrder) {
+      ordersRef.current = nextList;
+      setOrders(nextList);
+      fetch("/api/orders", {
+        method: "POST",
+        headers: getApiHeaders(true),
+        body: JSON.stringify(updatedOrder),
+      }).catch((err) => console.warn("Backend order meta sync notice:", err));
+    }
+
+    return updatedOrder;
   };
 
   // Delete Order
@@ -2030,7 +2392,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...purchase,
       id: safePurchaseId,
       purchaseNumber: safePurchaseNumber,
-      supplierInvoiceNo: (purchase.supplierInvoiceNo || "").trim() || `BILL-${Date.now().toString().slice(-4)}`,
+      supplierInvoiceNo: (purchase.supplierInvoiceNo || "").trim() || Date.now().toString().slice(-6),
       supplierName: (purchase.supplierName || "").trim() || "Direct Supplier",
       items: normalizedItems,
       subtotal: Number.isFinite(Number(purchase.subtotal)) ? Number(purchase.subtotal) : calcSubtotal,
@@ -2447,6 +2809,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const convertedOrder: Order = recalculateOrder({
       id: newOrderId,
       orderNumber: newOrderNumber,
+      documentType: "invoice",
       customerName: quot.customerName,
       customerCode: quot.customerCode,
       customerAddress: quot.customerAddress,
@@ -2629,7 +2992,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newPurchase: PurchaseOrder = {
       id: newPurchaseId,
       purchaseNumber: newPurchaseNumber,
-      supplierInvoiceNo: options?.supplierInvoiceNo?.trim() || `QT-${quot.quotationNumber}`,
+      supplierInvoiceNo: options?.supplierInvoiceNo?.trim() || quot.quotationNumber,
       supplierName: options?.supplierName?.trim() || quot.customerName || "Direct Supplier",
       supplierPhone: quot.customerPhone || "",
       supplierAddress: quot.customerAddress || "",
@@ -2693,6 +3056,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const draft: Order = recalculateOrder({
       id: "draft-" + Date.now(),
       orderNumber: generateNextOrderNumber(ordersRef.current),
+      documentType: "invoice",
       customerName: quot.customerName,
       customerCode: quot.customerCode,
       customerAddress: quot.customerAddress,
@@ -3220,18 +3584,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const data = JSON.parse(jsonStr);
       if (!data || typeof data !== "object") return false;
-      if (data.settings) setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
+      const normalized = normalizeAccountDatasetDocNumbers({
+        settings: data.settings ? { ...DEFAULT_SETTINGS, ...data.settings } : settings,
+        priceListVersions:
+          Array.isArray(data.priceListVersions) && data.priceListVersions.length > 0
+            ? data.priceListVersions.map((v: PriceListVersion) => ({
+                ...v,
+                products: sanitizeProductsWithCodes(v.products || []),
+              }))
+            : priceListVersions,
+        activeVersionId: data.activeVersionId || activeVersionId,
+        orders: Array.isArray(data.orders) ? data.orders : orders,
+        purchases: Array.isArray(data.purchases) ? data.purchases : purchases,
+        returns: Array.isArray(data.returns) ? data.returns : returns,
+        customers: Array.isArray(data.customers) ? data.customers : customers,
+        expenses: Array.isArray(data.expenses) ? data.expenses : expenses,
+        investors: Array.isArray(data.investors) ? data.investors : investors,
+        distributions: Array.isArray(data.distributions) ? data.distributions : distributions,
+        quotations: Array.isArray(data.quotations) ? data.quotations : quotations,
+        stockAdjustments: Array.isArray(data.stockAdjustments) ? data.stockAdjustments : stockAdjustments,
+        recoveries: Array.isArray(data.recoveries) ? data.recoveries : recoveries,
+      });
+
+      if (data.settings) setSettings(normalized.settings);
       if (Array.isArray(data.priceListVersions) && data.priceListVersions.length > 0) {
-        const sanitizedVersions = data.priceListVersions.map((v: PriceListVersion) => ({
-          ...v,
-          products: sanitizeProductsWithCodes(v.products || []),
-        }));
-        setPriceListVersions(sanitizedVersions);
-        priceListVersionsRef.current = sanitizedVersions;
+        setPriceListVersions(normalized.priceListVersions);
+        priceListVersionsRef.current = normalized.priceListVersions;
         const targetVerId =
-          data.activeVersionId && sanitizedVersions.some((v: PriceListVersion) => v.id === data.activeVersionId)
+          data.activeVersionId &&
+          normalized.priceListVersions.some((v: PriceListVersion) => v.id === data.activeVersionId)
             ? data.activeVersionId
-            : sanitizedVersions[0].id;
+            : normalized.priceListVersions[0].id;
         setActiveVersionId(targetVerId);
         activeVersionIdRef.current = targetVerId;
       } else if (data.activeVersionId) {
@@ -3239,33 +3622,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         activeVersionIdRef.current = data.activeVersionId;
       }
       if (Array.isArray(data.orders)) {
-        setOrders(data.orders);
-        ordersRef.current = data.orders;
+        setOrders(normalized.orders);
+        ordersRef.current = normalized.orders;
       }
       if (Array.isArray(data.purchases)) {
-        setPurchases(data.purchases);
-        purchasesRef.current = data.purchases;
+        setPurchases(normalized.purchases);
+        purchasesRef.current = normalized.purchases;
       }
       if (Array.isArray(data.returns)) {
-        setReturns(data.returns);
-        returnsRef.current = data.returns;
+        setReturns(normalized.returns);
+        returnsRef.current = normalized.returns;
       }
-      if (Array.isArray(data.customers)) setCustomers(data.customers);
+      if (Array.isArray(data.customers)) setCustomers(normalized.customers);
       if (Array.isArray(data.expenses)) {
-        setExpenses(data.expenses);
-        expensesRef.current = data.expenses;
+        setExpenses(normalized.expenses);
+        expensesRef.current = normalized.expenses;
       }
-      if (Array.isArray(data.investors)) setInvestors(data.investors);
-      if (Array.isArray(data.distributions)) setDistributions(data.distributions);
+      if (Array.isArray(data.investors)) setInvestors(normalized.investors);
+      if (Array.isArray(data.distributions)) setDistributions(normalized.distributions);
       if (Array.isArray(data.quotations)) {
-        setQuotations(data.quotations);
-        quotationsRef.current = data.quotations;
+        setQuotations(normalized.quotations);
+        quotationsRef.current = normalized.quotations;
       }
       if (Array.isArray(data.stockAdjustments)) {
-        setStockAdjustments(data.stockAdjustments);
-        stockAdjustmentsRef.current = data.stockAdjustments;
+        setStockAdjustments(normalized.stockAdjustments);
+        stockAdjustmentsRef.current = normalized.stockAdjustments;
       }
-      if (Array.isArray(data.recoveries)) setRecoveries(data.recoveries);
+      if (Array.isArray(data.recoveries)) setRecoveries(normalized.recoveries);
 
       safeSetStorage(getAccountStorageKey(DB_INITIALIZED_KEY, loadedAccountIdRef.current), "true");
       return true;
@@ -3352,9 +3735,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       dataset.priceListVersions.find((v) => v.id === dataset.activeVersionId) ||
       dataset.priceListVersions[0];
 
+    const mode = dataset.settings.defaultSaleDocumentMode || "auto";
+    setSaleDocSelectionModeState(mode);
+    const resolvedDocType = resolveAutoSaleDocumentType(
+      { paymentMethod: "Cash", paymentStatus: "Paid" },
+      mode
+    );
+    const resolvedTpl = resolveTemplateForDocType(resolvedDocType, dataset.settings.defaultPdfTemplate);
+
     setDraftOrder({
       id: "draft-" + Date.now(),
-      orderNumber: getNextSequenceNumber(dataset.orders.map((o) => o.orderNumber), "ORD"),
+      orderNumber: getNextNumericDocNumber(dataset.orders.map((o) => o.orderNumber)),
+      documentType: resolvedDocType,
       customerName: "",
       customerCode: "",
       customerAddress: "",
@@ -3382,7 +3774,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       dueDate: "",
       paymentNotes: "",
       priceListVersion: activeVer ? activeVer.versionName : "Price List v1",
-      pdfTemplate: dataset.settings.defaultPdfTemplate || "nafees_ak",
+      pdfTemplate: resolvedTpl,
       status: "Draft",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -3749,7 +4141,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       const currentDs = loadAccountDatasetFromStorage(accountId);
-      const updatedDs: AccountDataset = {
+      const rawUpdatedDs: AccountDataset = {
         settings: parsed.settings ? { ...currentDs.settings, ...parsed.settings } : currentDs.settings,
         priceListVersions:
           Array.isArray(parsed.priceListVersions) && parsed.priceListVersions.length > 0
@@ -3770,6 +4162,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         stockAdjustments: Array.isArray(parsed.stockAdjustments) ? parsed.stockAdjustments : currentDs.stockAdjustments,
         recoveries: Array.isArray(parsed.recoveries) ? parsed.recoveries : currentDs.recoveries,
       };
+      const updatedDs = normalizeAccountDatasetDocNumbers(rawUpdatedDs);
       if (
         updatedDs.priceListVersions.length > 0 &&
         !updatedDs.priceListVersions.some((v) => v.id === updatedDs.activeVersionId)
@@ -3810,6 +4203,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateOrderPayment,
         draftOrder,
         setDraftOrder,
+        saleDocSelectionMode,
+        setSaleDocSelectionMode,
+        setDraftDocumentType,
+        syncDraftAutoDocType,
+        updateOrderDocumentMeta,
         resetDraftOrder,
         addItemToDraft,
         updateDraftItem,

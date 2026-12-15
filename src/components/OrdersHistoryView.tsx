@@ -46,6 +46,7 @@ export const OrdersHistoryView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [paymentFilter, setPaymentFilter] = useState("all");
+  const [docTypeFilter, setDocTypeFilter] = useState<"all" | "invoice" | "bill">("all");
   const [selectedOrderForPreview, setSelectedOrderForPreview] = useState<Order | null>(null);
 
   // Selection state for bulk operations
@@ -97,10 +98,14 @@ export const OrdersHistoryView: React.FC = () => {
       });
     }
 
+    if (docTypeFilter !== "all") {
+      list = list.filter((o) => (o.documentType || "invoice") === docTypeFilter);
+    }
+
     // Sort newest first
     list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     return list;
-  }, [orders, searchQuery, statusFilter, paymentFilter]);
+  }, [orders, searchQuery, statusFilter, paymentFilter, docTypeFilter]);
 
   // Aggregate Metrics
   const summaryMetrics = useMemo(() => {
@@ -156,6 +161,7 @@ export const OrdersHistoryView: React.FC = () => {
       const pending = o.pendingAmount !== undefined ? o.pendingAmount : Math.max(0, o.grandTotal - paid);
       return {
         "Order Number": o.orderNumber,
+        "Document Type": o.documentType === "bill" ? "Bill" : "Invoice",
         Date: o.orderDate,
         "Customer Name": o.customerName,
         Salesman: o.salesman,
@@ -271,6 +277,21 @@ export const OrdersHistoryView: React.FC = () => {
               <option value="Paid">Paid Only (Cleared)</option>
               <option value="Partial">Partial (Advance)</option>
               <option value="Unpaid">Unpaid / Pending</option>
+            </select>
+          </div>
+
+          {/* Document Type Filter (Invoice / Bill) */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-400 uppercase font-bold text-[10px]">Type:</span>
+            <select
+              id="filter-order-doc-type"
+              value={docTypeFilter}
+              onChange={(e) => setDocTypeFilter(e.target.value as "all" | "invoice" | "bill")}
+              className="bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-lg text-slate-800 font-semibold outline-none cursor-pointer text-xs"
+            >
+              <option value="all">Invoices &amp; Bills</option>
+              <option value="invoice">Invoices Only</option>
+              <option value="bill">Bills Only</option>
             </select>
           </div>
 
@@ -412,9 +433,20 @@ export const OrdersHistoryView: React.FC = () => {
                         aria-label={`Select order ${order.orderNumber}`}
                       />
                       <div>
-                        <span className="font-mono text-xs font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                          {order.orderNumber}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-xs font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                            {order.orderNumber}
+                          </span>
+                          <span
+                            className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded border ${
+                              order.documentType === "bill"
+                                ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                : "bg-slate-50 text-slate-600 border-slate-200"
+                            }`}
+                          >
+                            {order.documentType === "bill" ? "Bill" : "Invoice"}
+                          </span>
+                        </div>
                         <h3 className="font-bold text-slate-900 text-sm sm:text-base mt-1 leading-snug">
                           {order.customerName || "Counter Sale"}
                         </h3>
@@ -853,6 +885,7 @@ export const OrdersHistoryView: React.FC = () => {
       {selectedOrderForPreview && (
         <InvoicePreviewModal
           order={selectedOrderForPreview}
+          onOrderUpdated={(updated) => setSelectedOrderForPreview(updated)}
           onClose={() => setSelectedOrderForPreview(null)}
         />
       )}

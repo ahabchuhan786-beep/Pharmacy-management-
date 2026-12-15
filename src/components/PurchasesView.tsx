@@ -440,7 +440,7 @@ export const PurchasesView: React.FC = () => {
     const newPurchase: PurchaseOrder = {
       id: `pur-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       purchaseNumber: purNumber,
-      supplierInvoiceNo: supplierInvoiceNo.trim() || `BILL-${Date.now().toString().slice(-4)}`,
+      supplierInvoiceNo: supplierInvoiceNo.trim() || Date.now().toString().slice(-6),
       supplierName: supplierName.trim(),
       supplierPhone: supplierPhone.trim(),
       supplierAddress: supplierAddress.trim(),

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useApp } from "../context/AppContext";
-import { PharmacySettings } from "../types";
+import { PharmacySettings, SaleDocumentAutoMode, PdfTemplateId } from "../types";
 import { ConfirmDeleteModal } from "./ConfirmDeleteModal";
 import { downloadTextFileSafely } from "../utils/pdfGenerator";
 import {
@@ -576,6 +576,73 @@ export const SettingsView: React.FC = () => {
               <p className="text-[11px] text-slate-500 mt-1">
                 This remark statement appears at the bottom of all generated invoice PDFs and preview summaries.
               </p>
+            </div>
+
+            <div className="sm:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-2 border-t border-slate-100">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Bill / Invoice Auto-Select Default Mode
+                </label>
+                <select
+                  id="select-default-sale-doc-mode"
+                  value={form.defaultSaleDocumentMode || "auto"}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      defaultSaleDocumentMode: e.target.value as SaleDocumentAutoMode,
+                    })
+                  }
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-800 text-xs font-semibold focus:outline-none focus:border-blue-500"
+                >
+                  <option value="auto">
+                    Auto-Select (Cash/Counter → 80mm Bill, Pharmacy/Credit → A4 Invoice)
+                  </option>
+                  <option value="bill">Always Default to Bill (80mm Thermal Receipt)</option>
+                  <option value="invoice">Always Default to Invoice (A4 Layout)</option>
+                </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Controls whether New Sale starts in Auto detection, Bill, or Invoice mode.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Default Invoice PDF Template
+                </label>
+                <select
+                  id="select-default-pdf-template"
+                  value={form.defaultPdfTemplate || "nafees_ak"}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      defaultPdfTemplate: e.target.value as PdfTemplateId,
+                    })
+                  }
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-800 text-xs font-semibold focus:outline-none focus:border-blue-500"
+                >
+                  <option value="nafees_ak">AK Pharmacy / Nafees Commercial (A4)</option>
+                  <option value="simple_list">Simple Purchase Order Slip (A4)</option>
+                  <option value="professional_po">Formal Institutional PO (A4)</option>
+                  <option value="thermal_bill">Thermal Receipt Bill (80mm)</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Thermal Bill (80mm) Footer Line
+                </label>
+                <textarea
+                  id="input-thermal-footer-text"
+                  rows={2}
+                  value={form.thermalFooterText || ""}
+                  onChange={(e) => setForm({ ...form, thermalFooterText: e.target.value })}
+                  placeholder={`(Thank you for your business! ${form.pharmacyName || "Pharmacy"}\nPh ${form.phone || "0300-1514485"})`}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-blue-500 text-xs leading-relaxed resize-y"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Optional 2-line footer printed at the bottom of 80mm thermal bills. Leave blank for the default pharmacy thank-you line.
+                </p>
+              </div>
             </div>
           </div>
         </div>

@@ -40,6 +40,8 @@ export const DEFAULT_SETTINGS: PharmacySettings = {
   "printedBy": "Husnain",
   "footerRemarks": "All surgical items/stock must be checked immediately upon receipt of every supply. Any shortage, missing item, damaged item, or discrepancy must be reported immediately to the concerned person/supplier. Once the stock has been received and verified, any later claim regarding shortage or missing items may not be entertained.",
   "defaultPdfTemplate": "nafees_ak",
+  "defaultSaleDocumentMode": "auto",
+  "thermalFooterText": "",
   "currencySymbol": "Rs.",
   "fullInvoiceReturnByDefault": true,
   "defaultSaleReturnCondition": "Restockable"

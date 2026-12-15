@@ -42,7 +42,8 @@ const MainContent: React.FC = () => {
     }
     setShowReviewModal(false);
     setSaveOrderError(null);
-    setSavedInvoiceNotice(`Invoice ${result.order.orderNumber} saved successfully.`);
+    const docLabel = result.order.documentType === "bill" ? "Bill" : "Invoice";
+    setSavedInvoiceNotice(`${docLabel} ${result.order.orderNumber} saved successfully.`);
     setTimeout(() => setSavedInvoiceNotice(null), 4000);
   };
 
@@ -126,6 +127,10 @@ const MainContent: React.FC = () => {
       {(activeInvoicePreview || selectedPreviewOrder) && (
         <InvoicePreviewModal
           order={(activeInvoicePreview || selectedPreviewOrder)!}
+          onOrderUpdated={(updated) => {
+            if (activeInvoicePreview) setActiveInvoicePreview(updated);
+            if (selectedPreviewOrder) setSelectedPreviewOrder(updated);
+          }}
           onClose={() => {
             setActiveInvoicePreview(null);
             setSelectedPreviewOrder(null);

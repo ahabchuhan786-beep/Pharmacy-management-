@@ -35,6 +35,14 @@ export const PdfTemplatesView: React.FC = () => {
       badge: "Corporate / Institutional",
       tags: ["Formal", "Institutional", "Hospital Supplies"],
     },
+    {
+      id: "thermal_bill" as PdfTemplateId,
+      name: "Thermal Receipt Bill (80mm POS)",
+      description:
+        "Compact 80mm thermal POS receipt layout featuring centered shop header, Bill No., timestamp, M/s, Remarks/Ref., dotted 5-column table (Item Name, Qty, Price, Disc, Total), item count, Gross/Disc/Net totals, and salesman footer.",
+      badge: "80mm Thermal POS",
+      tags: ["80mm Receipt", "Compact", "5 Columns", "Counter Bill"],
+    },
   ];
 
   return (
@@ -53,7 +61,7 @@ export const PdfTemplatesView: React.FC = () => {
       </div>
 
       {/* Template Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {templates.map((tpl) => {
           const isSelected = settings.defaultPdfTemplate === tpl.id;
           return (

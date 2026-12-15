@@ -46,6 +46,27 @@ import { AdjustPurchaseRateModal } from "./AdjustPurchaseRateModal";
 
 type StockSectionTab = "all" | "in-stock" | "low-out" | "adjusted" | "history";
 
+const DEFAULT_PRODUCT_CATEGORIES = [
+  "General Supplies",
+  "Batteries & Accessories",
+  "Cannula & IV Sets",
+  "Catheters & Tubes",
+  "Diagnostic Devices",
+  "Diagnostic Strips",
+  "Diagnostic Supplies",
+  "Disposables & Prep",
+  "Dressing & Wound Care",
+  "Gloves & PPE",
+  "Infant Nutrition",
+  "IV & Infusion",
+  "Medical Devices",
+  "Pharmaceuticals",
+  "Surgical Disposables",
+  "Surgical Instruments",
+  "Syringes & Needles",
+  "Tapes & Bandages",
+];
+
 export const PriceListView: React.FC = () => {
   const {
     priceListVersions,
@@ -123,6 +144,7 @@ export const PriceListView: React.FC = () => {
   // New Product Modal Form State
   const [newName, setNewName] = useState("");
   const [newCategory, setNewCategory] = useState("General Supplies");
+  const [isNewCategoryCustom, setIsNewCategoryCustom] = useState(false);
   const [newPrice, setNewPrice] = useState<number | string>(0);
   const [newCostPrice, setNewCostPrice] = useState<number | string>(0);
   const [newCode, setNewCode] = useState("");
@@ -131,6 +153,7 @@ export const PriceListView: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editCategory, setEditCategory] = useState("");
+  const [isEditCategoryCustom, setIsEditCategoryCustom] = useState(false);
   const [editPrice, setEditPrice] = useState<number | string>(0);
   const [editCostPrice, setEditCostPrice] = useState<number | string>(0);
   const [editCode, setEditCode] = useState("");
@@ -149,13 +172,25 @@ export const PriceListView: React.FC = () => {
 
   const activeVer = priceListVersions.find((v) => v.id === activeVersionId) || priceListVersions[0];
 
-  // Distinct categories
+  // Distinct categories present in current catalog
   const categories = useMemo(() => {
     const set = new Set<string>();
     currentProducts.forEach((p) => {
-      if (p.category) set.add(p.category);
+      if (p.category && p.category.trim()) set.add(p.category.trim());
     });
     return Array.from(set).sort();
+  }, [currentProducts]);
+
+  // Selectable categories for Add/Edit dropdowns (always populated even when catalog is empty)
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>(DEFAULT_PRODUCT_CATEGORIES);
+    currentProducts.forEach((p) => {
+      if (p.category && p.category.trim()) set.add(p.category.trim());
+    });
+    const rest = Array.from(set)
+      .filter((c) => c !== "General Supplies")
+      .sort((a, b) => a.localeCompare(b));
+    return ["General Supplies", ...rest];
   }, [currentProducts]);
 
   // Inventory KPI metrics & section counts
@@ -499,7 +534,8 @@ export const PriceListView: React.FC = () => {
   const handleStartEdit = (prod: Product) => {
     setEditingId(prod.id);
     setEditName(prod.name);
-    setEditCategory(prod.category);
+    setEditCategory(prod.category || "General Supplies");
+    setIsEditCategoryCustom(false);
     setEditPrice(prod.price);
     const currentCost = prod.costPrice !== undefined ? prod.costPrice : Math.round(prod.price * 0.78);
     setEditCostPrice(currentCost);
@@ -534,6 +570,7 @@ export const PriceListView: React.FC = () => {
     setNewCostPrice(0);
     const cat = "General Supplies";
     setNewCategory(cat);
+    setIsNewCategoryCustom(false);
     setNewCode(generateProductCode(cat));
     setShowAddProductModal(true);
   };
@@ -1482,12 +1519,67 @@ export const PriceListView: React.FC = () => {
 
                           <td className="py-3 px-3 text-xs text-slate-600">
                             {isEditing ? (
-                              <input
-                                type="text"
-                                value={editCategory}
-                                onChange={(e) => setEditCategory(e.target.value)}
-                                className="w-full px-2 py-1 border border-slate-200 rounded text-xs"
-                              />
+                              <div className="space-y-1 min-w-[145px]">
+                                <select
+                                  id="select-edit-product-category"
+                                  value={
+                                    isEditCategoryCustom
+                                      ? "__custom__"
+                                      : categoryOptions.includes(editCategory)
+                                      ? editCategory
+                                      : editCategory
+                                      ? editCategory
+                                      : "General Supplies"
+                                  }
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    if (val === "__custom__") {
+                                      setIsEditCategoryCustom(true);
+                                      setEditCategory("");
+                                    } else {
+                                      setIsEditCategoryCustom(false);
+                                      setEditCategory(val);
+                                    }
+                                  }}
+                                  className="w-full px-2 py-1 border border-blue-400 rounded text-xs bg-white text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+                                >
+                                  {editCategory &&
+                                    !categoryOptions.includes(editCategory) &&
+                                    !isEditCategoryCustom && (
+                                      <option value={editCategory}>{editCategory}</option>
+                                    )}
+                                  {categoryOptions.map((cat) => (
+                                    <option key={cat} value={cat}>
+                                      {cat}
+                                    </option>
+                                  ))}
+                                  <option value="__custom__">+ Add Custom Category...</option>
+                                </select>
+                                {isEditCategoryCustom && (
+                                  <div className="flex items-center gap-1">
+                                    <input
+                                      id="input-edit-custom-category"
+                                      type="text"
+                                      placeholder="New category name"
+                                      value={editCategory}
+                                      onChange={(e) => setEditCategory(e.target.value)}
+                                      className="w-full px-2 py-1 border border-slate-300 rounded text-xs bg-white text-slate-800 focus:outline-none focus:border-blue-500"
+                                      autoFocus
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setIsEditCategoryCustom(false);
+                                        setEditCategory("General Supplies");
+                                      }}
+                                      className="p-1 text-slate-400 hover:text-slate-600 rounded cursor-pointer"
+                                      title="Back to category list"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
                             ) : (
                               <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded border border-slate-200 text-xs">
                                 {prod.category}
@@ -1795,20 +1887,81 @@ export const PriceListView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Category</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Dressing & Wound Care"
-                  value={newCategory}
-                  onChange={(e) => {
-                    const cat = e.target.value;
-                    setNewCategory(cat);
-                    if (!newCode || newCode.startsWith("PRD-") || newCode.startsWith("GAU-") || newCode.startsWith("DIA-") || newCode.startsWith("SYR-")) {
-                      setNewCode(generateProductCode(cat));
-                    }
-                  }}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-slate-800 text-xs focus:outline-none focus:border-blue-500"
-                />
+                <label
+                  htmlFor="select-new-product-category"
+                  className="block text-[10px] uppercase font-bold text-slate-400 mb-1"
+                >
+                  Select Category
+                </label>
+                <div className="space-y-2">
+                  <select
+                    id="select-new-product-category"
+                    value={isNewCategoryCustom ? "__custom__" : newCategory}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "__custom__") {
+                        setIsNewCategoryCustom(true);
+                        setNewCategory("");
+                        return;
+                      }
+                      setIsNewCategoryCustom(false);
+                      setNewCategory(val);
+                      if (
+                        !newCode ||
+                        /^(PRD|GAU|DIA|SYR|DRS|IVS|BND|DSP|DEV)-/i.test(newCode)
+                      ) {
+                        setNewCode(generateProductCode(val));
+                      }
+                    }}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-slate-800 text-xs font-medium bg-white focus:outline-none focus:border-blue-500 cursor-pointer"
+                  >
+                    {categoryOptions.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                    <option value="__custom__">+ Add Custom Category...</option>
+                  </select>
+
+                  {isNewCategoryCustom && (
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="input-new-custom-category"
+                        type="text"
+                        placeholder="Type new category name (e.g. Surgical Gloves)"
+                        value={newCategory}
+                        onChange={(e) => {
+                          const cat = e.target.value;
+                          setNewCategory(cat);
+                          if (
+                            !newCode ||
+                            /^(PRD|GAU|DIA|SYR|DRS|IVS|BND|DSP|DEV)-/i.test(newCode)
+                          ) {
+                            setNewCode(generateProductCode(cat));
+                          }
+                        }}
+                        className="w-full px-3 py-2 border border-blue-300 rounded-lg text-slate-800 text-xs focus:outline-none focus:border-blue-500"
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsNewCategoryCustom(false);
+                          setNewCategory("General Supplies");
+                          if (
+                            !newCode ||
+                            /^(PRD|GAU|DIA|SYR|DRS|IVS|BND|DSP|DEV)-/i.test(newCode)
+                          ) {
+                            setNewCode(generateProductCode("General Supplies"));
+                          }
+                        }}
+                        className="px-2.5 py-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer shrink-0"
+                      >
+                        List
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

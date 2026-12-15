@@ -53,11 +53,14 @@ export interface Customer {
   updatedAt?: string;
 }
 
-export type PdfTemplateId = "nafees_ak" | "simple_list" | "professional_po";
+export type PdfTemplateId = "nafees_ak" | "simple_list" | "professional_po" | "thermal_bill";
+export type SaleDocumentType = "invoice" | "bill";
+export type SaleDocumentAutoMode = "auto" | "bill" | "invoice";
 
 export interface Order {
   id: string;
   orderNumber: string;
+  documentType?: SaleDocumentType;
   customerName: string;
   customerCode?: string;
   customerAddress?: string;
@@ -106,6 +109,8 @@ export interface PharmacySettings {
   printedBy: string;
   footerRemarks: string;
   defaultPdfTemplate: PdfTemplateId;
+  defaultSaleDocumentMode?: SaleDocumentAutoMode;
+  thermalFooterText?: string;
   currencySymbol: string;
   fullInvoiceReturnByDefault?: boolean;
   defaultSaleReturnCondition?: "Restockable" | "Damaged / Quarantine";

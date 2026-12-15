@@ -9,6 +9,8 @@ import {
   ShieldCheck,
   Package,
   Layers,
+  FileText,
+  Receipt,
 } from "lucide-react";
 
 interface OrderReviewModalProps {
@@ -26,7 +28,8 @@ export const OrderReviewModal: React.FC<OrderReviewModalProps> = ({
   onConfirmGeneratePdf,
   saveError,
 }) => {
-  const { draftOrder, getItemAvailableStock } = useApp();
+  const { draftOrder, getItemAvailableStock, setDraftDocumentType } = useApp();
+  const isBill = draftOrder.documentType === "bill";
 
   // Perform rigorous verification
   const verification = useMemo(() => {
@@ -150,24 +153,53 @@ export const OrderReviewModal: React.FC<OrderReviewModalProps> = ({
     >
       <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-2xl w-full p-5 sm:p-6 space-y-4 animate-scaleUp my-8">
         {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-slate-900 text-base sm:text-lg">Order Validation & Pre-PDF Review</h3>
+              <h3 className="font-bold text-slate-900 text-base sm:text-lg">
+                {isBill ? "Bill Validation & Pre-PDF Review" : "Order Validation & Pre-PDF Review"}
+              </h3>
               <p className="text-xs text-slate-500">
-                Automated mathematical & inventory verification before invoice generation
+                Automated mathematical &amp; inventory verification before {isBill ? "bill" : "invoice"} generation
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 text-sm p-1 rounded-lg cursor-pointer"
-          >
-            ✕
-          </button>
+
+          <div className="flex items-center gap-2">
+            <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-semibold">
+              <button
+                type="button"
+                id="review-doc-type-invoice"
+                onClick={() => setDraftDocumentType("invoice")}
+                className={`px-2.5 py-1 rounded-md flex items-center gap-1 transition-all cursor-pointer ${
+                  !isBill ? "bg-blue-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Invoice</span>
+              </button>
+              <button
+                type="button"
+                id="review-doc-type-bill"
+                onClick={() => setDraftDocumentType("bill")}
+                className={`px-2.5 py-1 rounded-md flex items-center gap-1 transition-all cursor-pointer ${
+                  isBill ? "bg-indigo-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                <span>Bill</span>
+              </button>
+            </div>
+            <button
+              onClick={onClose}
+              className="text-slate-400 hover:text-slate-600 text-sm p-1 rounded-lg cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         {/* Verification Checkpoints */}
@@ -346,7 +378,7 @@ export const OrderReviewModal: React.FC<OrderReviewModalProps> = ({
             }`}
           >
             <Save className="w-4 h-4" />
-            <span>Save Invoice</span>
+            <span>{isBill ? "Save Bill" : "Save Invoice"}</span>
           </button>
 
           <button
@@ -356,12 +388,14 @@ export const OrderReviewModal: React.FC<OrderReviewModalProps> = ({
             onClick={onConfirmGeneratePdf}
             className={`flex items-center gap-2 px-5 sm:px-6 py-2.5 rounded-lg font-bold text-xs sm:text-sm shadow-sm transition-all active:scale-95 cursor-pointer ${
               verification.allPassed
-                ? "bg-blue-600 hover:bg-blue-700 text-white"
+                ? isBill
+                  ? "bg-indigo-600 hover:bg-indigo-700 text-white"
+                  : "bg-blue-600 hover:bg-blue-700 text-white"
                 : "bg-slate-200 text-slate-400 cursor-not-allowed"
             }`}
           >
             <FileCheck className="w-4 h-4" />
-            <span>Generate PDF</span>
+            <span>{isBill ? "Generate Bill PDF" : "Generate Invoice PDF"}</span>
           </button>
         </div>
       </div>
