@@ -763,7 +763,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({ onOpenReview }) => {
                 id="input-sell-prev-invoice"
                 type="text"
                 autoComplete="off"
-                placeholder="Type Invoice/Bill # (e.g. 485307) or customer..."
+                placeholder="Type Invoice/Bill # (e.g. 001) or customer..."
                 value={prevInvoiceQuery}
                 onFocus={() => setShowPrevInvoiceDropdown(true)}
                 onChange={(e) => {

@@ -133,7 +133,7 @@ function createThermalBillPdf(order: Order, settings: PharmacySettings): jsPDF {
   const pharmacyTitle = (settings.pharmacyName || "NAFEES PHARMACY").trim().toUpperCase();
   const addrStr = (settings.address || "").trim();
   const phoneStr = (settings.phone || "").trim();
-  const billNo = (order.orderNumber || "485307").trim();
+  const billNo = (order.orderNumber || "001").trim();
   const timestamp = getThermalReceiptTimestamp(order);
   const customerDisplay = (order.customerName || "").trim() || "CASH SALES";
   const remarksStr = (order.notes || "").trim();
@@ -546,7 +546,7 @@ function renderNafeesAkInvoiceTemplate(doc: jsPDF, order: Order, settings: Pharm
   const rightValX = rightX + 23;
   let rightY = infoBoxY + 4.5;
 
-  rightY = drawInfoRow(isBill ? "Bill No.:" : "Order No.:", [order.orderNumber || "485307"], rightX, rightValX, rightY);
+  rightY = drawInfoRow(isBill ? "Bill No.:" : "Order No.:", [order.orderNumber || "001"], rightX, rightValX, rightY);
   rightY = drawInfoRow(isBill ? "Bill Date:" : "Order Date:", [dtInfo.formattedDate], rightX, rightValX, rightY);
   rightY = drawInfoRow("Salesman:", [order.salesman || settings.defaultSalesman || "ADNAN"], rightX, rightValX, rightY);
   drawInfoRow("Price List:", priceLines, rightX, rightValX, rightY);

@@ -224,7 +224,7 @@ export const UniversalDocumentSearchModal: React.FC<UniversalDocumentSearchModal
           <input
             ref={inputRef}
             type="text"
-            placeholder="Type Order / Bill # (e.g. 485307), Quotation #, Purchase #, or Customer Name..."
+            placeholder="Type Order / Bill # (e.g. 001), Quotation #, Purchase #, or Customer Name..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="w-full bg-transparent text-sm sm:text-base text-white placeholder-slate-400 outline-none font-medium"

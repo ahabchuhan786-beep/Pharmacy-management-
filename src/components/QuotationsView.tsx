@@ -177,7 +177,7 @@ export const QuotationsView: React.FC = () => {
     const res = convertQuotationToOrder(quot.id);
     if (res.success && res.orderId) {
       const generatedOrder = res.order || orders.find((o) => o.id === res.orderId);
-      const orderNum = res.orderNumber || generatedOrder?.orderNumber || "485307";
+      const orderNum = res.orderNumber || generatedOrder?.orderNumber || "001";
       setConversionResult({
         success: true,
         type: "sale",
@@ -214,7 +214,7 @@ export const QuotationsView: React.FC = () => {
         success: true,
         type: "purchase",
         purchaseId: res.purchaseId,
-        purchaseNumber: res.purchaseNumber || "485307",
+        purchaseNumber: res.purchaseNumber || "001",
         message: `Quotation ${quot.quotationNumber} successfully converted to Purchase Order (${res.purchaseNumber})! Inventory stock has been updated.`,
       });
       setPurchasingQuotation(null);

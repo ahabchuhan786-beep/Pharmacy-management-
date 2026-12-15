@@ -350,7 +350,7 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                     <div className="text-[11px] space-y-0.5 mb-1.5">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="text-[13px] font-bold text-slate-950">
-                          No . {order.orderNumber || "485307"}
+                          No . {order.orderNumber || "001"}
                         </span>
                         <span className="text-[11px] tabular-nums text-slate-800 whitespace-nowrap">
                           {getThermalReceiptTimestamp(order)}

@@ -315,25 +315,51 @@ const normalizeStockKey = (val?: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
-const BASE_DOC_NUMBER = 485306; // First new Bill/Invoice/Purchase/Quotation becomes 485307
+const formatRealDocSeq = (seq: number): string =>
+  String(Math.max(1, Math.floor(seq))).padStart(3, "0");
+
+const extractTrailingSeq = (val?: string): number | null => {
+  const trimmed = (val || "").trim();
+  if (!trimmed) return null;
+  const m = trimmed.match(/(\d+)$/);
+  if (!m) return null;
+  const n = parseInt(m[1], 10);
+  return !isNaN(n) && n > 0 ? n : null;
+};
+
+const INITIAL_ORDER_SEQ_BY_ID = new Map<string, number>(
+  INITIAL_ORDERS.map((o) => [o.id, extractTrailingSeq(o.orderNumber) || 1])
+);
+const INITIAL_PURCHASE_SEQ_BY_ID = new Map<string, number>(
+  INITIAL_PURCHASES.map((p) => [p.id, extractTrailingSeq(p.purchaseNumber) || 1])
+);
+const INITIAL_QUOTATION_SEQ_BY_ID = new Map<string, number>(
+  INITIAL_QUOTATIONS.map((q) => [q.id, extractTrailingSeq(q.quotationNumber) || 1])
+);
+
+const isSyntheticSixDigitDocNum = (n: number): boolean => n >= 485000 && n <= 485999;
 
 const getNextNumericDocNumber = (existingNumbers: Array<string | undefined>): string => {
-  let maxNum = BASE_DOC_NUMBER;
+  let maxNum = 0;
   existingNumbers.forEach((val) => {
     const trimmed = (val || "").trim();
     if (!trimmed) return;
     if (/^\d+$/.test(trimmed)) {
       const n = parseInt(trimmed, 10);
-      if (!isNaN(n) && n > maxNum) maxNum = n;
+      if (!isNaN(n) && !isSyntheticSixDigitDocNum(n) && n > maxNum) {
+        maxNum = n;
+      }
     } else {
       const m = trimmed.match(/(\d+)$/);
       if (m) {
         const n = parseInt(m[1], 10);
-        if (!isNaN(n) && n >= 100000 && n > maxNum) maxNum = n;
+        if (!isNaN(n) && !isSyntheticSixDigitDocNum(n) && n > maxNum) {
+          maxNum = n;
+        }
       }
     }
   });
-  return String(maxNum + 1);
+  return formatRealDocSeq(maxNum + 1);
 };
 
 export const resolveAutoSaleDocumentType = (
@@ -579,64 +605,99 @@ const loadAccountDatasetFromStorage = (accountId: string): AccountDataset => {
   return normalizeAccountDatasetDocNumbers(rawDataset);
 };
 
-const normalizeLegacySeqGroup = <T,>(
+const normalizeRealSeqGroup = <T,>(
   items: T[],
+  getId: (item: T) => string,
   getNum: (item: T) => string | undefined,
-  legacyRegex: RegExp
-): { map: Map<string, string> } => {
+  legacyRegex: RegExp,
+  initialSeqById: Map<string, number>
+): { map: Map<string, string>; idToNum: Map<string, string> } => {
+  const map = new Map<string, string>();
+  const idToNum = new Map<string, string>();
   const used = new Set<number>();
-  const legacyEntries: Array<{ raw: string; seq: number }> = [];
+  const syntheticEntries: Array<{ id: string; raw: string; syntheticVal: number }> = [];
 
   items.forEach((item) => {
+    const id = getId(item);
     const raw = (getNum(item) || "").trim();
     if (!raw) return;
+
+    const legacyMatch = raw.match(legacyRegex);
+    if (legacyMatch) {
+      const seq = parseInt(legacyMatch[legacyMatch.length - 1], 10);
+      if (!isNaN(seq) && seq > 0) {
+        used.add(seq);
+        const formatted = formatRealDocSeq(seq);
+        map.set(raw, formatted);
+        idToNum.set(id, formatted);
+        return;
+      }
+    }
+
     if (/^\d+$/.test(raw)) {
-      used.add(parseInt(raw, 10));
-    } else {
-      const m = raw.match(legacyRegex);
-      if (m) {
-        const seq = parseInt(m[m.length - 1], 10);
-        if (!isNaN(seq)) {
-          legacyEntries.push({ raw, seq });
+      const n = parseInt(raw, 10);
+      if (isSyntheticSixDigitDocNum(n)) {
+        const origSeq = initialSeqById.get(id);
+        if (origSeq && origSeq > 0) {
+          used.add(origSeq);
+          const formatted = formatRealDocSeq(origSeq);
+          map.set(raw, formatted);
+          idToNum.set(id, formatted);
+        } else {
+          syntheticEntries.push({ id, raw, syntheticVal: n });
         }
+        return;
+      }
+      if (n > 0) {
+        used.add(n);
+        const formatted = formatRealDocSeq(n);
+        if (formatted !== raw) {
+          map.set(raw, formatted);
+        }
+        idToNum.set(id, formatted);
       }
     }
   });
 
-  const map = new Map<string, string>();
-  if (legacyEntries.length === 0) return { map };
+  if (syntheticEntries.length > 0) {
+    let nextSeq = used.size > 0 ? Math.max(...Array.from(used)) + 1 : 1;
+    const sortedSynth = [...syntheticEntries].sort((a, b) => a.syntheticVal - b.syntheticVal);
+    sortedSynth.forEach(({ id, raw }) => {
+      while (used.has(nextSeq)) {
+        nextSeq += 1;
+      }
+      used.add(nextSeq);
+      const formatted = formatRealDocSeq(nextSeq);
+      map.set(raw, formatted);
+      idToNum.set(id, formatted);
+      nextSeq += 1;
+    });
+  }
 
-  const maxSeq = Math.max(...legacyEntries.map((e) => e.seq));
-  const sorted = [...legacyEntries].sort((a, b) => b.seq - a.seq);
-
-  sorted.forEach(({ raw, seq }) => {
-    if (map.has(raw)) return;
-    let candidate = BASE_DOC_NUMBER - (maxSeq - seq);
-    while (used.has(candidate)) {
-      candidate -= 1;
-    }
-    used.add(candidate);
-    map.set(raw, String(candidate));
-  });
-
-  return { map };
+  return { map, idToNum };
 };
 
 const normalizeAccountDatasetDocNumbers = (dataset: AccountDataset): AccountDataset => {
-  const orderNorm = normalizeLegacySeqGroup(
+  const orderNorm = normalizeRealSeqGroup(
     dataset.orders || [],
+    (o) => o.id,
     (o) => o.orderNumber,
-    /^(?:ORD|BILL)-\d{4}-(\d+)$/i
+    /^(?:ORD|BILL)-\d{4}-(\d+)$/i,
+    INITIAL_ORDER_SEQ_BY_ID
   );
-  const purchaseNorm = normalizeLegacySeqGroup(
+  const purchaseNorm = normalizeRealSeqGroup(
     dataset.purchases || [],
+    (p) => p.id,
     (p) => p.purchaseNumber,
-    /^PUR-\d{4}-(\d+)$/i
+    /^PUR-\d{4}-(\d+)$/i,
+    INITIAL_PURCHASE_SEQ_BY_ID
   );
-  const quotationNorm = normalizeLegacySeqGroup(
+  const quotationNorm = normalizeRealSeqGroup(
     dataset.quotations || [],
+    (q) => q.id,
     (q) => q.quotationNumber,
-    /^QT-\d{4}-(\d+)$/i
+    /^QT-\d{4}-(\d+)$/i,
+    INITIAL_QUOTATION_SEQ_BY_ID
   );
 
   if (
@@ -661,16 +722,15 @@ const normalizeAccountDatasetDocNumbers = (dataset: AccountDataset): AccountData
         out = out.split(oldNum).join(nextNum);
       }
     });
-    // Replace any remaining unlinked legacy PUR-/ORD-/QT- token with a clean 6-digit number
     out = out.replace(/\b(?:ORD|BILL|PUR|QT)-\d{4}-(\d+)\b/gi, (_, digits) => {
       const seq = parseInt(digits, 10) || 1;
-      return String(BASE_DOC_NUMBER - Math.max(0, 10 - seq));
+      return formatRealDocSeq(seq);
     });
     return out;
   };
 
   const orders = (dataset.orders || []).map((o) => {
-    const mapped = orderNorm.map.get((o.orderNumber || "").trim());
+    const mapped = orderNorm.idToNum.get(o.id) || orderNorm.map.get((o.orderNumber || "").trim());
     const docType: SaleDocumentType =
       o.documentType ||
       ((o.orderNumber || "").trim().toUpperCase().startsWith("BILL-") ? "bill" : "invoice");
@@ -687,10 +747,13 @@ const normalizeAccountDatasetDocNumbers = (dataset: AccountDataset): AccountData
   });
 
   const purchases = (dataset.purchases || []).map((p) => {
-    const mapped = purchaseNorm.map.get((p.purchaseNumber || "").trim());
+    const mapped =
+      purchaseNorm.idToNum.get(p.id) || purchaseNorm.map.get((p.purchaseNumber || "").trim());
     let supplierInv = p.supplierInvoiceNo || "";
     if (/^QT-/i.test(supplierInv)) {
       supplierInv = replaceTokens(supplierInv).replace(/^QT-QT-/i, "").replace(/^QT-/i, "");
+    } else {
+      supplierInv = replaceTokens(supplierInv);
     }
     return {
       ...p,
@@ -701,7 +764,8 @@ const normalizeAccountDatasetDocNumbers = (dataset: AccountDataset): AccountData
   });
 
   const quotations = (dataset.quotations || []).map((q) => {
-    const mapped = quotationNorm.map.get((q.quotationNumber || "").trim());
+    const mapped =
+      quotationNorm.idToNum.get(q.id) || quotationNorm.map.get((q.quotationNumber || "").trim());
     const convOrd = q.convertedOrderId
       ? orders.find((o) => o.id === q.convertedOrderId)?.orderNumber
       : undefined;
@@ -715,7 +779,6 @@ const normalizeAccountDatasetDocNumbers = (dataset: AccountDataset): AccountData
       quotationNumber: mapped || q.quotationNumber,
       convertedPurchaseNumber: convPur,
       notes: q.notes ? replaceTokens(q.notes) : q.notes,
-      // preserve optional field reference if any
       ...(convOrd ? { convertedOrderNumber: convOrd } : {}),
     } as Quotation;
   });
@@ -883,7 +946,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return `${prefix}${String(maxSeq + 1).padStart(4, "0")}`;
   };
 
-  // Generate Next Order / Bill Number (pure 6-digit numeric sequence starting 485307)
+  // Generate Next Order / Bill Number (real 3-digit sequential number: 001, 002, ...)
   const generateNextOrderNumber = (
     currentOrders: Order[],
     _docType: SaleDocumentType = "invoice"
@@ -1340,7 +1403,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Order Draft Management
   const resetDraftOrder = () => {
     setSaleDocSelectionModeState(settings.defaultSaleDocumentMode || "auto");
-    setDraftOrder(createBlankDraft());
+    setDraftOrder(createBlankDraft(ordersRef.current));
   };
 
   const setSaleDocSelectionMode = (mode: SaleDocumentAutoMode) => {
@@ -1692,12 +1755,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       : finalOrder.id;
 
     const docType: SaleDocumentType = finalOrder.documentType || "invoice";
+    const rawOrdNo = (finalOrder.orderNumber || "").trim();
+    const normalizedOrdNo =
+      /^\d+$/.test(rawOrdNo) && !isSyntheticSixDigitDocNum(parseInt(rawOrdNo, 10))
+        ? formatRealDocSeq(parseInt(rawOrdNo, 10))
+        : rawOrdNo && !/^\d+$/.test(rawOrdNo)
+        ? rawOrdNo
+        : generateNextOrderNumber(ordersRef.current, docType);
+
     const orderToProcess: Order = {
       ...finalOrder,
       id: persistentId,
       documentType: docType,
       pdfTemplate: finalOrder.pdfTemplate || resolveTemplateForDocType(docType, settings.defaultPdfTemplate),
-      orderNumber: finalOrder.orderNumber || generateNextOrderNumber(ordersRef.current, docType),
+      orderNumber: normalizedOrdNo,
     };
 
     const recalculated = recalculateOrder(orderToProcess);
@@ -2232,8 +2303,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     fetch(`/api/orders/${orderId}`, { method: "DELETE", headers: getApiHeaders(false) }).catch((err) =>
       console.warn("Backend delete order notice:", err)
     );
-    ordersRef.current = ordersRef.current.filter((o) => o.id !== orderId);
-    setOrders(ordersRef.current);
+    const nextOrders = ordersRef.current.filter((o) => o.id !== orderId);
+    ordersRef.current = nextOrders;
+    setOrders(nextOrders);
+    setDraftOrder((prev) => {
+      if (prev.id.startsWith("draft-") && prev.items.length === 0 && !prev.customerName.trim()) {
+        return {
+          ...prev,
+          orderNumber: generateNextOrderNumber(nextOrders, prev.documentType || "invoice"),
+        };
+      }
+      return prev;
+    });
   };
 
   const deleteMultipleOrders = (orderIds: string[]) => {
@@ -2243,8 +2324,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
     });
     const idSet = new Set(orderIds);
-    ordersRef.current = ordersRef.current.filter((o) => !idSet.has(o.id));
-    setOrders(ordersRef.current);
+    const nextOrders = ordersRef.current.filter((o) => !idSet.has(o.id));
+    ordersRef.current = nextOrders;
+    setOrders(nextOrders);
+    setDraftOrder((prev) => {
+      if (prev.id.startsWith("draft-") && prev.items.length === 0 && !prev.customerName.trim()) {
+        return {
+          ...prev,
+          orderNumber: generateNextOrderNumber(nextOrders, prev.documentType || "invoice"),
+        };
+      }
+      return prev;
+    });
   };
 
   // Save Purchase (Immediately links/creates catalog products & increases available stock in real time!)
