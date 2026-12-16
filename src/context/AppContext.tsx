@@ -1594,6 +1594,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const formatFirebaseAuthError = (err: any, fallbackMsg: string): string => {
     const code = err?.code || "";
     const host = typeof window !== "undefined" ? window.location.hostname : "localhost";
+    const conflictEmail = err?.customData?.email ? ` (${err.customData.email})` : "";
     switch (code) {
       case "auth/popup-closed-by-user":
       case "auth/cancelled-popup-request":
@@ -1614,10 +1615,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return "Password should be at least 6 characters long.";
       case "auth/invalid-email":
         return "Please enter a valid email address.";
+      case "auth/user-disabled":
+        return "This account has been disabled. Please contact your administrator.";
+      case "auth/network-request-failed":
+        return "Network error. Please check your internet connection and try again.";
       case "auth/too-many-requests":
         return "Too many attempts. Please wait a few moments before trying again.";
       case "auth/account-exists-with-different-credential":
-        return "An account already exists with this email using another sign-in method (such as Google or Email). Sign in with that method first.";
+        return `An account already exists${conflictEmail} using another sign-in method (such as Google or Email). Sign in with that original method first.`;
       default:
         return err?.message || fallbackMsg;
     }
@@ -1979,6 +1984,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCloudSyncStatus("syncing");
       setCloudSyncError(null);
 
+      // Reauthenticate up front if password was supplied
+      const providerId = currentUser.providerData?.[0]?.providerId || "";
+      if (passwordForReauth && providerId === "password" && currentUser.email) {
+        const cred = EmailAuthProvider.credential(currentUser.email, passwordForReauth);
+        await reauthenticateWithCredential(currentUser, cred);
+      }
+
+      // Check native OAuth recency before wiping Firestore docs so deletion never leaves partial state
+      const lastSignInMs = currentUser.metadata?.lastSignInTime
+        ? new Date(currentUser.metadata.lastSignInTime).getTime()
+        : 0;
+      const isStaleSession = !lastSignInMs || Date.now() - lastSignInMs > 4 * 60 * 1000;
+      if (Capacitor.isNativePlatform() && isStaleSession && providerId !== "password") {
+        setCloudSyncStatus("synced");
+        return {
+          success: false,
+          error: "For security, please Sign Out and Sign In again right now before deleting your account.",
+        };
+      }
+
       // 1. Delete all user documents in Firestore first (while auth token is still valid)
       if (isUserVerifiedForCloud(currentUser)) {
         await deleteAllUserCloudData(uid);
@@ -1989,7 +2014,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await deleteUser(currentUser);
       } catch (authErr: any) {
         if (authErr?.code === "auth/requires-recent-login") {
-          const providerId = currentUser.providerData?.[0]?.providerId || "";
           if (providerId === "password" && currentUser.email) {
             if (!passwordForReauth) {
               setCloudSyncStatus("synced");
@@ -2005,6 +2029,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               await deleteAllUserCloudData(credResult.user.uid);
             }
             await deleteUser(credResult.user);
+          } else if (Capacitor.isNativePlatform()) {
+            setCloudSyncStatus("synced");
+            return {
+              success: false,
+              error: "For security, please Sign Out and Sign In again right now before deleting your account.",
+            };
           } else if (providerId === "github.com") {
             const credResult = await reauthenticateWithPopup(currentUser, githubProvider);
             await deleteAllUserCloudData(credResult.user.uid);

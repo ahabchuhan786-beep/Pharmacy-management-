@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.akpharmacy.management',
-  appName: 'PharmaFlow',
+  appId: 'com.pharmaflow.app',
+  appName: 'Pharmaflow',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

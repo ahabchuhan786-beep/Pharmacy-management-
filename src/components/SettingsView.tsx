@@ -319,7 +319,7 @@ export const SettingsView: React.FC = () => {
         <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
           <div className="flex items-center gap-2 text-slate-800 font-bold text-xs uppercase tracking-wider">
             <Cloud className="w-4 h-4 text-blue-600" />
-            <span>Google Account &amp; Cloud Backup</span>
+            <span>Cloud Account &amp; Automatic Backup</span>
           </div>
           {authUser && (
             <span

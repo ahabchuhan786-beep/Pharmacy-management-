@@ -40,8 +40,42 @@ jobs:
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" || true
           ls -la "$SDK_DIR/build-tools"
 
+      - name: Configure Firebase Build Configuration
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          FIREBASE_APPLET_CONFIG_JSON: ${{ secrets.FIREBASE_APPLET_CONFIG_JSON }}
+        run: |
+          if [ -n "$FIREBASE_APPLET_CONFIG_JSON" ]; then
+            echo "Applying FIREBASE_APPLET_CONFIG_JSON from GitHub Secrets..."
+            printf '%s' "$FIREBASE_APPLET_CONFIG_JSON" > firebase-applet-config.json
+          fi
+
+          if [ ! -f firebase-applet-config.json ]; then
+            echo "Error: firebase-applet-config.json is missing." >&2
+            exit 1
+          fi
+
+          node -e '
+            const cfg = JSON.parse(require("fs").readFileSync("firebase-applet-config.json", "utf8"));
+            if (!cfg.projectId || !cfg.apiKey || !cfg.authDomain) {
+              console.error("Invalid firebase-applet-config.json: missing projectId, apiKey, or authDomain.");
+              process.exit(1);
+            }
+            console.log("Verified Firebase Web Config for project:", cfg.projectId, "authDomain:", cfg.authDomain);
+          '
+
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "Decoding GOOGLE_SERVICES_JSON_BASE64 into android/app/google-services.json..."
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+          else
+            echo "Info: GOOGLE_SERVICES_JSON_BASE64 secret not set; Capacitor app uses firebase-applet-config.json Web SDK."
+          fi
+
       - name: Install Dependencies
         run: npm install --legacy-peer-deps
+
+      - name: TypeScript Type Check
+        run: npm run lint
 
       - name: Build Web Application
         run: npm run build
@@ -49,27 +83,52 @@ jobs:
       - name: Sync Capacitor Android Project
         run: npx cap sync android
 
+      - name: Verify Android Package Name & Gradle Configuration
+        run: |
+          grep -q 'applicationId "com.pharmaflow.app"' android/app/build.gradle || {
+            echo "Error: Android applicationId is not com.pharmaflow.app" >&2
+            exit 1
+          }
+          echo "Verified Android applicationId: com.pharmaflow.app"
+
       - name: Build Android Release & Debug APKs
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease assembleDebug --no-daemon
+          ./gradlew assembleRelease assembleDebug --no-daemon --stacktrace
 
       - name: Sign Release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           mkdir -p release-apks
           BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME/build-tools"/* | sort -V | tail -n 1)
           echo "Using build-tools: $BUILD_TOOLS_DIR"
 
-          keytool -genkeypair -v \
-            -keystore release-key.jks \
-            -alias pharmaflow \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -storepass pharmaflow123 \
-            -keypass pharmaflow123 \
-            -dname "CN=PharmaFlow, OU=Pharmacy, O=PharmaFlow, L=Sahiwal, S=Punjab, C=PK"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASS" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            echo "Using persistent release keystore from GitHub Secrets..."
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > release-key.jks
+            STORE_PASS="$ANDROID_KEYSTORE_PASS"
+            KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            KEY_PASS="${ANDROID_KEY_PASS:-$ANDROID_KEYSTORE_PASS}"
+          else
+            echo "Generating ephemeral release keystore for signing..."
+            STORE_PASS="pharmaflow123"
+            KEY_ALIAS="pharmaflow"
+            KEY_PASS="pharmaflow123"
+            keytool -genkeypair -v \
+              -keystore release-key.jks \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Pharmaflow, OU=Pharmacy, O=Pharmaflow, L=Sahiwal, S=Punjab, C=PK"
+          fi
 
           UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           ALIGNED_APK="release-apks/app-release-aligned.apk"
@@ -78,9 +137,9 @@ jobs:
           "$BUILD_TOOLS_DIR/zipalign" -p -f -v 4 "$UNSIGNED_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS_DIR/apksigner" sign \
             --ks release-key.jks \
-            --ks-key-alias pharmaflow \
-            --ks-pass pass:pharmaflow123 \
-            --key-pass pass:pharmaflow123 \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$STORE_PASS" \
+            --key-pass "pass:$KEY_PASS" \
             --out "$SIGNED_APK" \
             "$ALIGNED_APK"
 
@@ -89,6 +148,13 @@ jobs:
 
           cp android/app/build/outputs/apk/debug/app-debug.apk "release-apks/PharmaFlow-v1.0.${{ github.run_number }}-debug.apk"
           ls -lh release-apks/
+
+      - name: Upload APK Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pharmaflow-apks-v1.0.${{ github.run_number }}
+          path: release-apks/*.apk
+          retention-days: 30
 
       - name: Create GitHub Release & Upload APK
         env:
@@ -100,6 +166,6 @@ jobs:
           gh release create "$TAG" \
             "$SIGNED_APK" \
             "$DEBUG_APK" \
-            --title "PharmaFlow Android APK ($TAG)" \
-            --notes "Automated Android APK build for PharmaFlow Order Management & Invoice Generator (preloaded with Al Barkat distribution backup data & transparent PharmaFlow branding). Download **PharmaFlow-$TAG.apk** to install directly on Android devices." \
+            --title "Pharmaflow Android APK ($TAG)" \
+            --notes "Automated Android APK build for Pharmaflow (package com.pharmaflow.app) with Firebase Authentication (Email/Password, Google, GitHub, Microsoft) and Firestore Cloud Backup. Download **PharmaFlow-$TAG.apk** to install on Android." \
             --latest

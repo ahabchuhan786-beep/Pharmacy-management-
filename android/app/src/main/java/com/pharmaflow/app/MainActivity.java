@@ -1,4 +1,4 @@
-package com.akpharmacy.management;
+package com.pharmaflow.app;
 
 import android.os.Bundle;
 import android.webkit.CookieManager;

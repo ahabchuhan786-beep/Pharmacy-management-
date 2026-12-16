@@ -44,11 +44,13 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [showSuggestSignup, setShowSuggestSignup] = useState(false);
+  const [showSuggestSignin, setShowSuggestSignin] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const verifyPollingRef = useRef(false);
 
@@ -254,6 +256,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setErrorMsg(null);
     setSuccessMsg(null);
     setShowSuggestSignup(false);
+    setShowSuggestSignin(false);
     setBusyAction(provider);
     const res = await fn();
     setBusyAction(null);
@@ -267,6 +270,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setErrorMsg(null);
     setSuccessMsg(null);
     setShowSuggestSignup(false);
+    setShowSuggestSignin(false);
 
     if (!email.trim()) {
       setErrorMsg("Please enter your email address.");
@@ -300,7 +304,11 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       const res = await signUpWithEmailPassword(email, password, fullName);
       setBusyAction(null);
       if (!res.success) {
-        setErrorMsg(res.error || "Could not create account.");
+        const msg = res.error || "Could not create account.";
+        setErrorMsg(msg);
+        if (msg.toLowerCase().includes("already exists")) {
+          setShowSuggestSignin(true);
+        }
       } else if (res.needsVerification) {
         setResendCooldown(60);
         setSuccessMsg("Account created! Please verify your email using the link sent to your inbox.");
@@ -385,6 +393,21 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 >
                   <UserPlus className="w-3.5 h-3.5" />
                   <span>Create Account First</span>
+                </button>
+              )}
+
+              {showSuggestSignin && emailMode === "signup" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailMode("signin");
+                    setErrorMsg(null);
+                    setShowSuggestSignin(false);
+                  }}
+                  className="w-full py-1.5 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                  <span>Sign In with Existing Account</span>
                 </button>
               )}
 
@@ -496,6 +519,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   setErrorMsg(null);
                   setSuccessMsg(null);
                   setShowSuggestSignup(false);
+                  setShowSuggestSignin(false);
                 }}
                 className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   emailMode === "signin"
@@ -513,6 +537,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   setErrorMsg(null);
                   setSuccessMsg(null);
                   setShowSuggestSignup(false);
+                  setShowSuggestSignin(false);
                 }}
                 className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   emailMode === "signup"
@@ -534,6 +559,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     setErrorMsg(null);
                     setSuccessMsg(null);
                     setShowSuggestSignup(false);
+                    setShowSuggestSignin(false);
                   }}
                   className="font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
                 >
@@ -616,13 +642,21 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     id="input-auth-confirm-password"
-                    type={showPassword ? "text" : "password"}
+                    type={showConfirmPassword ? "text" : "password"}
                     required
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Re-enter your password"
-                    className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                    className="w-full pl-9 pr-9 py-2 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-500"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                  >
+                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
               </div>
             )}
