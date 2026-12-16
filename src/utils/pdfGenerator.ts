@@ -2883,6 +2883,261 @@ function generateCompactRecoverySlipPdf(
   return doc;
 }
 
+export interface DailyRecoverySheetPrefillParty {
+  name: string;
+  code?: string;
+  city?: string;
+  pendingDues: number;
+}
+
+export interface DailyRecoverySheetOptions {
+  sheetTitle: string;
+  totalPages: number; // 1..100
+  startPageNumber: number;
+  rowsPerPage: number;
+  serialMode: "continuous" | "per-page";
+  dateMode: "blank" | "fixed";
+  sheetDate: string;
+  collectorName: string;
+  customerPharmacy: string;
+  receivableAmount: string;
+  areaRoute?: string;
+  includePendingParties: boolean;
+}
+
+/**
+ * Generates a 1 to 100 page printable A4 Handwritten Daily Recovery Sheet PDF
+ */
+export function generateDailyRecoverySheetPdf(
+  options: DailyRecoverySheetOptions,
+  settings: PharmacySettings,
+  pendingParties: DailyRecoverySheetPrefillParty[] = []
+): jsPDF {
+  const totalPages = Math.max(1, Math.min(100, Math.floor(Number(options.totalPages) || 1)));
+  const startPage = Math.max(1, Math.floor(Number(options.startPageNumber) || 1));
+  const endPage = startPage + totalPages - 1;
+  const rowsPerPage = Math.max(12, Math.min(32, Math.floor(Number(options.rowsPerPage) || 24)));
+
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pageWidth = 210;
+  const pageHeight = 297;
+  const margin = 8;
+  const contentWidth = pageWidth - margin * 2; // 194mm
+
+  const pharmacyName = (settings.pharmacyName || "AL BARKAT DISTRIBUTION").trim().toUpperCase();
+  const addressPhone = [settings.address?.trim(), settings.phone ? `Tel: ${settings.phone}` : ""]
+    .filter(Boolean)
+    .join("  |  ");
+  const titleText = (options.sheetTitle || "DAILY HANDWRITTEN RECOVERY SHEET").trim().toUpperCase();
+  const dateDisplay =
+    options.dateMode === "fixed" && options.sheetDate
+      ? options.sheetDate
+      : "____ / ____ / 202__";
+  const collectorDisplay = options.collectorName.trim() || "__________________";
+  const customerDisplay =
+    (options.customerPharmacy ?? options.areaRoute ?? "").trim() || "________________________";
+  const currency = settings.currencySymbol || "Rs.";
+  const rawRecvAmt = (options.receivableAmount || "").trim();
+  const numericRecvAmt = Number(rawRecvAmt.replace(/,/g, ""));
+  const receivableDisplay = rawRecvAmt
+    ? !isNaN(numericRecvAmt) && numericRecvAmt >= 0
+      ? `${currency} ${numericRecvAmt.toLocaleString("en-PK")}`
+      : `${currency} ${rawRecvAmt}`
+    : `${currency} __________________`;
+
+  // Column definitions (sum = 194mm): Amount / Balance widened, Sign / Remark kept 39mm, others narrowed, all center-aligned
+  const cols = [
+    { key: "sr", label: "Sr.", width: 8, align: "center" as const },
+    { key: "amount", label: "Amount / Balance", width: 41, align: "center" as const },
+    { key: "date", label: "Date", width: 22, align: "center" as const },
+    { key: "prev", label: "Prev. Balance", width: 27, align: "center" as const },
+    { key: "recv", label: "Recv. Amount", width: 30, align: "center" as const },
+    { key: "rem", label: "Rem. Balance", width: 27, align: "center" as const },
+    { key: "sign", label: "Sign / Remark", width: 39, align: "center" as const },
+  ];
+
+  const headerH = 8;
+  const tableTop = 43;
+  const footerTop = 273.5;
+  const availableRowsH = footerTop - 3 - (tableTop + headerH);
+  const rowH = Math.min(11.5, availableRowsH / rowsPerPage);
+
+  let globalRowIndex = 0;
+
+  for (let pIdx = 0; pIdx < totalPages; pIdx++) {
+    if (pIdx > 0) {
+      doc.addPage("a4", "portrait");
+    }
+
+    const currentPageNo = startPage + pIdx;
+
+    // Top Pharmacy Heading
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(13.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(pharmacyName, pageWidth / 2, 11.5, { align: "center" });
+
+    if (addressPhone) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
+      doc.setTextColor(71, 85, 105);
+      doc.text(addressPhone, pageWidth / 2, 16.2, { align: "center", maxWidth: contentWidth });
+    }
+
+    // Sheet Banner Title
+    doc.setDrawColor(30, 41, 59);
+    doc.setFillColor(241, 245, 249);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(margin, 19.5, contentWidth, 7.2, 1.2, 1.2, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.setTextColor(15, 23, 42);
+    doc.text(titleText, pageWidth / 2, 24.3, { align: "center" });
+
+    // Metadata Box (Date, Collector, Customer / Pharmacy, Receivable Amount, Page X of Y)
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(margin, 28.5, contentWidth, 11.5, 1.2, 1.2, "FD");
+
+    doc.setFontSize(8);
+    doc.setTextColor(30, 41, 59);
+
+    doc.setFont("helvetica", "bold");
+    doc.text(`Date: ${dateDisplay}    |    Collector: ${collectorDisplay}`, margin + 82, 33.2, {
+      align: "center",
+      maxWidth: 156,
+    });
+
+    doc.text(
+      `Customer / Pharmacy: ${customerDisplay}    |    Receivable Amount: ${receivableDisplay}`,
+      margin + 82,
+      38.2,
+      { align: "center", maxWidth: 158 }
+    );
+
+    // Page Badge on Right (Centered in right box)
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    doc.setTextColor(15, 23, 42);
+    const pageLabel =
+      totalPages > 1
+        ? `Page ${currentPageNo} of ${endPage}`
+        : `Page ${currentPageNo}`;
+    doc.text(pageLabel, pageWidth - margin - 14.5, 35.8, { align: "center" });
+
+    // Table Header
+    doc.setFillColor(226, 232, 240);
+    doc.setDrawColor(51, 65, 85);
+    doc.setLineWidth(0.35);
+    doc.rect(margin, tableTop, contentWidth, headerH, "FD");
+
+    let curX = margin;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.6);
+    doc.setTextColor(15, 23, 42);
+
+    cols.forEach((col, cIdx) => {
+      if (cIdx > 0) {
+        doc.line(curX, tableTop, curX, tableTop + headerH);
+      }
+      doc.text(col.label, curX + col.width / 2, tableTop + 5.2, { align: "center" });
+      curX += col.width;
+    });
+
+    // Table Rows
+    doc.setLineWidth(0.25);
+    for (let rIdx = 0; rIdx < rowsPerPage; rIdx++) {
+      const rowY = tableTop + headerH + rIdx * rowH;
+      const serialNo =
+        options.serialMode === "per-page" ? rIdx + 1 : globalRowIndex + 1;
+      const party =
+        options.includePendingParties && globalRowIndex < pendingParties.length
+          ? pendingParties[globalRowIndex]
+          : null;
+
+      if (rIdx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+      } else {
+        doc.setFillColor(255, 255, 255);
+      }
+      doc.setDrawColor(148, 163, 184);
+      doc.rect(margin, rowY, contentWidth, rowH, "FD");
+
+      let cellX = margin;
+      cols.forEach((col, cIdx) => {
+        if (cIdx > 0) {
+          doc.line(cellX, rowY, cellX, rowY + rowH);
+        }
+
+        const midY = rowY + rowH / 2 + 1.1;
+
+        if (col.key === "sr") {
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(7.6);
+          doc.setTextColor(71, 85, 105);
+          doc.text(String(serialNo), cellX + col.width / 2, midY, { align: "center" });
+        } else if (party && col.key === "prev") {
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(7.6);
+          doc.setTextColor(15, 23, 42);
+          doc.text(
+            `${currency} ${Number(party.pendingDues || 0).toLocaleString("en-PK")}`,
+            cellX + col.width / 2,
+            midY,
+            { align: "center" }
+          );
+        }
+
+        cellX += col.width;
+      });
+
+      globalRowIndex++;
+    }
+
+    // Outer thick border around full table
+    doc.setDrawColor(51, 65, 85);
+    doc.setLineWidth(0.4);
+    doc.rect(margin, tableTop, contentWidth, headerH + rowsPerPage * rowH);
+
+    // Footer Box (Page Totals & Signatures)
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(margin, footerTop, contentWidth, 14.5, 1.2, 1.2, "FD");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(15, 23, 42);
+    doc.text("Page Total Recv.: Rs. ________________", margin + 3, footerTop + 5.2);
+    doc.text("Cash: Rs. ______________", margin + 84, footerTop + 5.2);
+    doc.text("Bank/Online: Rs. ______________", margin + 136, footerTop + 5.2);
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(51, 65, 85);
+    doc.text("Collector Signature: ________________________", margin + 3, footerTop + 11.4);
+    doc.text("Verified / Manager Sign: ________________________", pageWidth - margin - 3, footerTop + 11.4, {
+      align: "right",
+    });
+
+    // Bottom quiet line
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `${pharmacyName}  •  Handwritten Daily Recovery Sheet`,
+      margin,
+      pageHeight - 4.5
+    );
+    doc.text(`Sheet ${currentPageNo} / ${endPage}`, pageWidth - margin, pageHeight - 4.5, {
+      align: "right",
+    });
+  }
+
+  return doc;
+}
+
 function sanitizeExportFilename(filename: string): string {
   const cleaned = filename.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
   return cleaned || `PharmaFlow_${Date.now()}`;

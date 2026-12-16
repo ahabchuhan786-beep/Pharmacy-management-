@@ -47,6 +47,58 @@ import {
 } from "../data/defaultData";
 import { convertRupeesToWords } from "../utils/numberToWords";
 import { findMatchingProducts } from "../utils/fuzzyMatch";
+import {
+  ConfirmationResult,
+  createUserWithEmailAndPassword,
+  deleteUser,
+  EmailAuthProvider,
+  isSignInWithEmailLink,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+  RecaptchaVerifier,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  sendSignInLinkToEmail,
+  signInWithEmailAndPassword,
+  signInWithEmailLink,
+  signInWithPhoneNumber,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from "firebase/auth";
+import { doc, onSnapshot } from "firebase/firestore";
+import {
+  auth,
+  db,
+  githubProvider,
+  googleProvider,
+  handleFirestoreError,
+  microsoftProvider,
+  OperationType,
+} from "../firebase";
+import {
+  ALL_DATASET_KEYS,
+  CloudAccountDataset,
+  CloudRestoreBundle,
+  DatasetKey,
+  deleteAllUserCloudData,
+  fetchCloudState,
+  syncUserProfileAndWorkspaces,
+} from "../services/cloudSyncService";
+
+export interface CloudAuthUser {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  emailVerified: boolean;
+  providerId: string;
+  phoneNumber?: string;
+}
+
+export type CloudSyncStatus = "idle" | "syncing" | "synced" | "offline" | "error";
 
 interface AppContextType {
   settings: PharmacySettings;
@@ -263,6 +315,47 @@ interface AppContextType {
   getAccountSummaryStats: (accountId: string) => AccountSummaryStats;
   exportAccountBackupJson: (accountId: string) => string;
   importBackupIntoAccount: (accountId: string, jsonStr: string) => { success: boolean; error?: string };
+
+  // Authentication, Cloud Backup, Cross-Device Restore & Account Deletion
+  authUser: CloudAuthUser | null;
+  authReady: boolean;
+  cloudSyncStatus: CloudSyncStatus;
+  lastCloudSyncAt: string | null;
+  cloudSyncError: string | null;
+  signInWithGoogle: () => Promise<{ success: boolean; error?: string }>;
+  signInWithGithub: () => Promise<{ success: boolean; error?: string }>;
+  signInWithMicrosoft: () => Promise<{ success: boolean; error?: string }>;
+  signInWithEmailPassword: (
+    email: string,
+    password: string
+  ) => Promise<{ success: boolean; needsVerification?: boolean; error?: string }>;
+  signUpWithEmailPassword: (
+    email: string,
+    password: string,
+    displayName?: string
+  ) => Promise<{ success: boolean; needsVerification?: boolean; error?: string }>;
+  sendPasswordReset: (email: string) => Promise<{ success: boolean; error?: string }>;
+  sendEmailMagicLink: (email: string) => Promise<{ success: boolean; error?: string }>;
+  completeEmailMagicLink: (
+    email: string,
+    href?: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  resendEmailVerification: () => Promise<{ success: boolean; error?: string }>;
+  refreshAuthVerification: () => Promise<{ verified: boolean; error?: string }>;
+  startPhoneOtpSignIn: (
+    phoneNumber: string,
+    recaptchaContainerId: string
+  ) => Promise<{ success: boolean; confirmation?: ConfirmationResult; error?: string }>;
+  confirmPhoneOtpCode: (
+    confirmation: ConfirmationResult,
+    otpCode: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  signOutGoogle: () => Promise<void>;
+  syncNowToCloud: () => Promise<{ success: boolean; error?: string }>;
+  restoreFromCloud: () => Promise<{ success: boolean; error?: string }>;
+  deleteCloudAccountAndData: (
+    passwordForReauth?: string
+  ) => Promise<{ success: boolean; requiresPasswordReauth?: boolean; error?: string }>;
 }
 
 const AppContext = createContext<AppContextType | null>(null);
@@ -284,6 +377,10 @@ const DB_INITIALIZED_KEY = "ak_pharmacy_db_initialized_v2";
 const DATA_SNAPSHOT_KEY = "ak_pharmacy_snapshot_2026_12_12_1643";
 const ACCOUNTS_LIST_KEY = "ak_pharmacy_accounts_v1";
 const ACTIVE_ACCOUNT_ID_KEY = "ak_pharmacy_active_account_id_v1";
+const CLOUD_OWNER_UID_KEY = "ak_pharmacy_cloud_owner_uid_v1";
+const CLOUD_PENDING_SYNC_UID_KEY = "ak_pharmacy_cloud_pending_sync_uid_v1";
+const CLOUD_LAST_SYNC_AT_KEY = "ak_pharmacy_cloud_last_sync_at_v1";
+const SHEET_SLOTS_STORAGE_BASE_KEY = "ak_pharmacy_recovery_sheet_slots_v1";
 export const DEFAULT_ACCOUNT_ID = "acc-default";
 
 const getAccountStorageKey = (baseKey: string, accountId: string): string => {
@@ -1110,72 +1207,1055 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
+  // Cloud Sync State & Refs
+  const [authUser, setAuthUser] = useState<CloudAuthUser | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>("idle");
+  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(CLOUD_LAST_SYNC_AT_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+
+  const firebaseUserRef = useRef<User | null>(null);
+  const suppressCloudSyncRef = useRef<boolean>(false);
+  const dirtyDatasetsRef = useRef<Map<string, Set<DatasetKey>>>(new Map());
+  const syncTimerRef = useRef<number | null>(null);
+  const isSyncingRef = useRef<boolean>(false);
+  const syncClientIdRef = useRef<string>(
+    `client-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  );
+
+  // Live snapshot refs for cloud sync access without stale closures
+  const accountsRef = useRef<DistributionAccount[]>(accounts);
+  accountsRef.current = accounts;
+  const activeAccountIdRef = useRef<string>(activeAccountId);
+  activeAccountIdRef.current = activeAccountId;
+  const settingsRef = useRef<PharmacySettings>(settings);
+  settingsRef.current = settings;
+  const customersRef = useRef<Customer[]>(customers);
+  customersRef.current = customers;
+  const investorsRef = useRef<Investor[]>(investors);
+  investorsRef.current = investors;
+  const distributionsRef = useRef<MonthlyProfitDistribution[]>(distributions);
+  distributionsRef.current = distributions;
+  const recoveriesRef = useRef<RecoveryRecord[]>(recoveries);
+  recoveriesRef.current = recoveries;
+
+  const buildAllWorkspaceSnapshotsForCloud = (): {
+    accountsList: DistributionAccount[];
+    currentActiveAccountId: string;
+    datasetsByAccountId: Record<string, CloudAccountDataset>;
+    sheetSlotsByAccountId: Record<string, unknown[]>;
+  } => {
+    const accountsList = accountsRef.current.length > 0
+      ? accountsRef.current
+      : [buildDefaultAccountRecord()];
+    const currentActiveId = activeAccountIdRef.current || accountsList[0].id;
+    const loadedId = loadedAccountIdRef.current;
+
+    const datasetsByAccountId: Record<string, CloudAccountDataset> = {};
+    const sheetSlotsByAccountId: Record<string, unknown[]> = {};
+
+    accountsList.forEach((acc) => {
+      if (acc.id === loadedId) {
+        datasetsByAccountId[acc.id] = {
+          settings: settingsRef.current,
+          priceListVersions: priceListVersionsRef.current,
+          activeVersionId: activeVersionIdRef.current,
+          orders: ordersRef.current,
+          purchases: purchasesRef.current,
+          returns: returnsRef.current,
+          customers: customersRef.current,
+          expenses: expensesRef.current,
+          investors: investorsRef.current,
+          distributions: distributionsRef.current,
+          quotations: quotationsRef.current,
+          stockAdjustments: stockAdjustmentsRef.current,
+          recoveries: recoveriesRef.current,
+        };
+      } else {
+        datasetsByAccountId[acc.id] = loadAccountDatasetFromStorage(acc.id);
+      }
+
+      try {
+        const rawSlots = localStorage.getItem(`${SHEET_SLOTS_STORAGE_BASE_KEY}__${acc.id}`);
+        const parsedSlots = rawSlots ? JSON.parse(rawSlots) : [];
+        sheetSlotsByAccountId[acc.id] = Array.isArray(parsedSlots) ? parsedSlots : [];
+      } catch {
+        sheetSlotsByAccountId[acc.id] = [];
+      }
+    });
+
+    return {
+      accountsList,
+      currentActiveAccountId: currentActiveId,
+      datasetsByAccountId,
+      sheetSlotsByAccountId,
+    };
+  };
+
+  const executeCloudSync = async (forceFull = false): Promise<{ success: boolean; error?: string }> => {
+    const user = firebaseUserRef.current;
+    if (!user) return { success: false, error: "Not signed in." };
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setCloudSyncStatus("offline");
+      safeSetStorage(CLOUD_PENDING_SYNC_UID_KEY, user.uid);
+      return { success: false, error: "You are offline. Changes will sync automatically when online." };
+    }
+    if (isSyncingRef.current) {
+      return { success: true };
+    }
+
+    isSyncingRef.current = true;
+    setCloudSyncStatus("syncing");
+    setCloudSyncError(null);
+
+    try {
+      const snapshot = buildAllWorkspaceSnapshotsForCloud();
+      const dirtyCopy: Map<string, Set<DatasetKey>> | null = forceFull
+        ? null
+        : new Map<string, Set<DatasetKey>>(
+            (Array.from(dirtyDatasetsRef.current.entries()) as Array<[string, Set<DatasetKey>]>).map(
+              ([k, v]) => [k, new Set<DatasetKey>(v)]
+            )
+          );
+      dirtyDatasetsRef.current.clear();
+
+      await syncUserProfileAndWorkspaces({
+        user,
+        accounts: snapshot.accountsList,
+        activeAccountId: snapshot.currentActiveAccountId,
+        datasetsByAccountId: snapshot.datasetsByAccountId,
+        sheetSlotsByAccountId: snapshot.sheetSlotsByAccountId,
+        syncClientId: syncClientIdRef.current,
+        dirtyMap: dirtyCopy,
+      });
+
+      const nowIso = new Date().toISOString();
+      safeRemoveStorage(CLOUD_PENDING_SYNC_UID_KEY);
+      safeSetStorage(CLOUD_LAST_SYNC_AT_KEY, nowIso);
+      setLastCloudSyncAt(nowIso);
+      setCloudSyncStatus("synced");
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || "Failed to sync data to cloud.";
+      setCloudSyncError(msg);
+      setCloudSyncStatus(
+        typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "error"
+      );
+      safeSetStorage(CLOUD_PENDING_SYNC_UID_KEY, user.uid);
+      return { success: false, error: msg };
+    } finally {
+      isSyncingRef.current = false;
+      if (dirtyDatasetsRef.current.size > 0 && firebaseUserRef.current) {
+        if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = window.setTimeout(() => {
+          void executeCloudSync(false);
+        }, 1200);
+      }
+    }
+  };
+
+  const markCloudDirty = (accountId: string, datasetKey: DatasetKey) => {
+    if (suppressCloudSyncRef.current) return;
+    const user = firebaseUserRef.current;
+    if (!user) return;
+
+    const existingSet = dirtyDatasetsRef.current.get(accountId) || new Set<DatasetKey>();
+    existingSet.add(datasetKey);
+    dirtyDatasetsRef.current.set(accountId, existingSet);
+    safeSetStorage(CLOUD_PENDING_SYNC_UID_KEY, user.uid);
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setCloudSyncStatus("offline");
+      return;
+    }
+
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = window.setTimeout(() => {
+      void executeCloudSync(false);
+    }, 1200);
+  };
+
+  const markCloudWorkspaceAllDirty = (accountId: string) => {
+    ALL_DATASET_KEYS.forEach((k) => markCloudDirty(accountId, k));
+  };
+
+  const applyCloudBundleToLocalState = (uid: string, bundle: CloudRestoreBundle) => {
+    suppressCloudSyncRef.current = true;
+    try {
+      // Clear any previous local workspace keys so different users never mix
+      const oldAccountsRaw = localStorage.getItem(ACCOUNTS_LIST_KEY);
+      if (oldAccountsRaw) {
+        try {
+          const oldAccs = JSON.parse(oldAccountsRaw);
+          if (Array.isArray(oldAccs)) {
+            oldAccs.forEach((acc: DistributionAccount) => {
+              ACCOUNT_DATA_KEYS.forEach((baseKey) => {
+                safeRemoveStorage(getAccountStorageKey(baseKey, acc.id));
+              });
+              safeRemoveStorage(`${SHEET_SLOTS_STORAGE_BASE_KEY}__${acc.id}`);
+            });
+          }
+        } catch {
+          // ignore
+        }
+      }
+      ACCOUNT_DATA_KEYS.forEach((baseKey) => {
+        safeRemoveStorage(getAccountStorageKey(baseKey, DEFAULT_ACCOUNT_ID));
+      });
+
+      const restoredAccounts =
+        bundle.accounts.length > 0 ? bundle.accounts : [buildDefaultAccountRecord()];
+      const targetActiveId = restoredAccounts.some((a) => a.id === bundle.activeAccountId)
+        ? bundle.activeAccountId
+        : restoredAccounts[0].id;
+
+      restoredAccounts.forEach((acc) => {
+        const rawDs = bundle.datasetsByAccountId[acc.id];
+        if (rawDs) {
+          const fallbackDs = loadAccountDatasetFromStorage(acc.id);
+          const mergedDs: AccountDataset = normalizeAccountDatasetDocNumbers({
+            settings: { ...fallbackDs.settings, ...rawDs.settings },
+            priceListVersions:
+              Array.isArray(rawDs.priceListVersions) && rawDs.priceListVersions.length > 0
+                ? rawDs.priceListVersions.map((v) => ({
+                    ...v,
+                    products: sanitizeProductsWithCodes(v.products || []),
+                  }))
+                : fallbackDs.priceListVersions,
+            activeVersionId: rawDs.activeVersionId || fallbackDs.activeVersionId,
+            orders: Array.isArray(rawDs.orders) ? rawDs.orders : [],
+            purchases: Array.isArray(rawDs.purchases) ? rawDs.purchases : [],
+            returns: Array.isArray(rawDs.returns) ? rawDs.returns : [],
+            customers: Array.isArray(rawDs.customers) ? rawDs.customers : [],
+            expenses: Array.isArray(rawDs.expenses) ? rawDs.expenses : [],
+            investors: Array.isArray(rawDs.investors) ? rawDs.investors : [],
+            distributions: Array.isArray(rawDs.distributions) ? rawDs.distributions : [],
+            quotations: Array.isArray(rawDs.quotations) ? rawDs.quotations : [],
+            stockAdjustments: Array.isArray(rawDs.stockAdjustments) ? rawDs.stockAdjustments : [],
+            recoveries: Array.isArray(rawDs.recoveries) ? rawDs.recoveries : [],
+          });
+          if (
+            mergedDs.priceListVersions.length > 0 &&
+            !mergedDs.priceListVersions.some((v) => v.id === mergedDs.activeVersionId)
+          ) {
+            mergedDs.activeVersionId = mergedDs.priceListVersions[0].id;
+          }
+          writeAccountDatasetToStorage(acc.id, mergedDs);
+        }
+
+        const slots = bundle.sheetSlotsByAccountId[acc.id];
+        if (Array.isArray(slots)) {
+          safeSetStorage(`${SHEET_SLOTS_STORAGE_BASE_KEY}__${acc.id}`, JSON.stringify(slots));
+        }
+      });
+
+      safeSetStorage(ACCOUNTS_LIST_KEY, JSON.stringify(restoredAccounts));
+      safeSetStorage(ACTIVE_ACCOUNT_ID_KEY, targetActiveId);
+      safeSetStorage(CLOUD_OWNER_UID_KEY, uid);
+      safeSetStorage(DATA_SNAPSHOT_KEY, "applied");
+      safeRemoveStorage(CLOUD_PENDING_SYNC_UID_KEY);
+
+      setAccounts(restoredAccounts);
+      const activeDs = loadAccountDatasetFromStorage(targetActiveId);
+      applyDatasetToActiveState(targetActiveId, activeDs);
+    } finally {
+      window.setTimeout(() => {
+        suppressCloudSyncRef.current = false;
+      }, 150);
+    }
+  };
+
+  const resetLocalSessionToCleanGuest = () => {
+    suppressCloudSyncRef.current = true;
+    try {
+      const existingAccs = accountsRef.current;
+      existingAccs.forEach((acc) => {
+        ACCOUNT_DATA_KEYS.forEach((baseKey) => {
+          safeRemoveStorage(getAccountStorageKey(baseKey, acc.id));
+        });
+        safeRemoveStorage(`${SHEET_SLOTS_STORAGE_BASE_KEY}__${acc.id}`);
+      });
+      ACCOUNT_DATA_KEYS.forEach((baseKey) => {
+        safeRemoveStorage(getAccountStorageKey(baseKey, DEFAULT_ACCOUNT_ID));
+      });
+      safeRemoveStorage(ACCOUNTS_LIST_KEY);
+      safeRemoveStorage(ACTIVE_ACCOUNT_ID_KEY);
+      safeRemoveStorage(CLOUD_OWNER_UID_KEY);
+      safeRemoveStorage(CLOUD_PENDING_SYNC_UID_KEY);
+      safeRemoveStorage(CLOUD_LAST_SYNC_AT_KEY);
+      safeRemoveStorage(DATA_SNAPSHOT_KEY);
+
+      const freshDefaultAcc: DistributionAccount = {
+        ...buildDefaultAccountRecord(),
+        name: "Pharmacy Workspace",
+        address: "",
+        phone: "",
+        salesman: "Admin",
+      };
+      const emptyVer: PriceListVersion = {
+        id: "ver-1",
+        versionName: "Price List v1",
+        versionNumber: 1,
+        effectiveDate: new Date().toISOString().split("T")[0],
+        isCurrent: true,
+        itemCount: 0,
+        notes: "Fresh signed-out workspace",
+        products: [],
+      };
+      const cleanDataset: AccountDataset = {
+        settings: {
+          ...DEFAULT_SETTINGS,
+          pharmacyName: "Pharmacy Workspace",
+          address: "",
+          phone: "",
+          licenseNo: "",
+          ntn: "",
+          logoUrl: undefined,
+          signatureUrl: undefined,
+        },
+        priceListVersions: [emptyVer],
+        activeVersionId: "ver-1",
+        orders: [],
+        purchases: [],
+        returns: [],
+        customers: [],
+        expenses: [],
+        investors: [],
+        distributions: [],
+        quotations: [],
+        stockAdjustments: [],
+        recoveries: [],
+      };
+      writeAccountDatasetToStorage(DEFAULT_ACCOUNT_ID, cleanDataset);
+      safeSetStorage(ACCOUNTS_LIST_KEY, JSON.stringify([freshDefaultAcc]));
+      safeSetStorage(ACTIVE_ACCOUNT_ID_KEY, DEFAULT_ACCOUNT_ID);
+      safeSetStorage(DATA_SNAPSHOT_KEY, "applied");
+
+      setAccounts([freshDefaultAcc]);
+      applyDatasetToActiveState(DEFAULT_ACCOUNT_ID, cleanDataset);
+      setLastCloudSyncAt(null);
+      setCloudSyncStatus("idle");
+      setCloudSyncError(null);
+    } finally {
+      window.setTimeout(() => {
+        suppressCloudSyncRef.current = false;
+      }, 150);
+    }
+  };
+
+  // Initial Mount Guards so first render never fires redundant cloud writes
+  const didMountPersistEffectsRef = useRef<boolean>(false);
+  useEffect(() => {
+    didMountPersistEffectsRef.current = true;
+  }, []);
+
+  // Listen to recovery sheet slot updates so custom sheet slots auto-sync to Firestore
+  useEffect(() => {
+    const handleSlotsUpdated = (ev: Event) => {
+      const customEv = ev as CustomEvent<{ accountId?: string }>;
+      const targetAccId = customEv.detail?.accountId || activeAccountIdRef.current;
+      markCloudDirty(targetAccId, "sheetSlots");
+    };
+    window.addEventListener("ak_recovery_sheet_slots_updated", handleSlotsUpdated);
+    return () => window.removeEventListener("ak_recovery_sheet_slots_updated", handleSlotsUpdated);
+  }, []);
+
+  // Online reconnection auto-flush
+  useEffect(() => {
+    const handleOnline = () => {
+      if (firebaseUserRef.current) {
+        const pendingUid = localStorage.getItem(CLOUD_PENDING_SYNC_UID_KEY);
+        if (pendingUid === firebaseUserRef.current.uid || dirtyDatasetsRef.current.size > 0) {
+          void executeCloudSync(pendingUid === firebaseUserRef.current.uid && dirtyDatasetsRef.current.size === 0);
+        }
+      }
+    };
+    const handleOffline = () => {
+      if (firebaseUserRef.current) {
+        setCloudSyncStatus("offline");
+      }
+    };
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
+
+  const isUserVerifiedForCloud = (user: User | null): boolean => {
+    if (!user) return false;
+    const primaryProvider = user.providerData?.[0]?.providerId || "";
+    return Boolean(user.emailVerified || (primaryProvider === "phone" && user.phoneNumber));
+  };
+
+  const toCloudAuthUser = (user: User): CloudAuthUser => {
+    const primaryProvider =
+      user.providerData?.[0]?.providerId || (user.phoneNumber ? "phone" : "password");
+    return {
+      uid: user.uid,
+      email: user.email || user.phoneNumber || "",
+      displayName:
+        user.displayName ||
+        user.email?.split("@")[0] ||
+        user.phoneNumber ||
+        "User",
+      photoURL: user.photoURL || "",
+      emailVerified: isUserVerifiedForCloud(user),
+      providerId: primaryProvider,
+      phoneNumber: user.phoneNumber || undefined,
+    };
+  };
+
+  const formatFirebaseAuthError = (err: any, fallbackMsg: string): string => {
+    const code = err?.code || "";
+    switch (code) {
+      case "auth/popup-closed-by-user":
+        return "Sign-in window was closed before completing login.";
+      case "auth/popup-blocked":
+        return "Popup was blocked by browser. Allow popups or use Email / Phone sign-in.";
+      case "auth/operation-not-allowed":
+        return "This sign-in provider is not enabled yet in Firebase Console Authentication > Sign-in method.";
+      case "auth/unauthorized-domain":
+        return "This app domain is not added to Firebase Console Authorized domains.";
+      case "auth/invalid-credential":
+      case "auth/wrong-password":
+      case "auth/user-not-found":
+        return "Invalid email or password. Please check your credentials and try again.";
+      case "auth/email-already-in-use":
+        return "An account already exists with this email address. Please sign in instead.";
+      case "auth/weak-password":
+        return "Password should be at least 6 characters long.";
+      case "auth/invalid-email":
+        return "Please enter a valid email address.";
+      case "auth/too-many-requests":
+        return "Too many attempts. Please wait a few moments before trying again.";
+      case "auth/account-exists-with-different-credential":
+        return "An account already exists with this email using another sign-in method (such as Google or Email). Sign in with that method first.";
+      case "auth/invalid-phone-number":
+        return "Enter a valid phone number with country code (e.g. +923001234567).";
+      case "auth/invalid-verification-code":
+        return "Invalid OTP verification code. Please check the SMS code and try again.";
+      case "auth/code-expired":
+        return "OTP verification code expired. Please request a new code.";
+      default:
+        return err?.message || fallbackMsg;
+    }
+  };
+
+  const initializeCloudForVerifiedUser = async (user: User) => {
+    if (!isUserVerifiedForCloud(user)) {
+      setCloudSyncStatus("idle");
+      return;
+    }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setCloudSyncStatus("offline");
+      return;
+    }
+
+    try {
+      setCloudSyncStatus("syncing");
+      setCloudSyncError(null);
+
+      const prevOwnerUid = localStorage.getItem(CLOUD_OWNER_UID_KEY);
+      const pendingSyncUid = localStorage.getItem(CLOUD_PENDING_SYNC_UID_KEY);
+      const cloudBundle = await fetchCloudState(user.uid);
+
+      const hasMeaningfulCloudData =
+        cloudBundle.exists &&
+        Object.values(cloudBundle.datasetsByAccountId).some(
+          (ds) =>
+            (ds.orders?.length || 0) > 0 ||
+            (ds.purchases?.length || 0) > 0 ||
+            (ds.customers?.length || 0) > 0 ||
+            (ds.recoveries?.length || 0) > 0 ||
+            (ds.priceListVersions || []).some((v) => (v.products?.length || 0) > 0)
+        );
+
+      const hasLocalUnsavedWork =
+        !prevOwnerUid &&
+        (ordersRef.current.length > 0 ||
+          purchasesRef.current.length > 0 ||
+          customersRef.current.length > 0 ||
+          recoveriesRef.current.length > 0);
+
+      if (cloudBundle.exists) {
+        if (
+          (prevOwnerUid === user.uid && pendingSyncUid === user.uid) ||
+          (hasLocalUnsavedWork && !hasMeaningfulCloudData)
+        ) {
+          safeSetStorage(CLOUD_OWNER_UID_KEY, user.uid);
+          await executeCloudSync(true);
+        } else {
+          applyCloudBundleToLocalState(user.uid, cloudBundle);
+          const nowIso = new Date().toISOString();
+          safeSetStorage(CLOUD_LAST_SYNC_AT_KEY, nowIso);
+          setLastCloudSyncAt(nowIso);
+          setCloudSyncStatus("synced");
+        }
+      } else {
+        if (prevOwnerUid && prevOwnerUid !== user.uid) {
+          resetLocalSessionToCleanGuest();
+        }
+        safeSetStorage(CLOUD_OWNER_UID_KEY, user.uid);
+        await executeCloudSync(true);
+      }
+    } catch (err: any) {
+      setCloudSyncError(err?.message || "Failed to initialize cloud sync.");
+      setCloudSyncStatus("error");
+    }
+  };
+
+  // Complete passwordless Email Magic Link on arrival if URL contains a Firebase email sign-in link
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!isSignInWithEmailLink(auth, window.location.href)) return;
+
+    const savedEmail = localStorage.getItem("ak_email_for_signin");
+    if (!savedEmail) return;
+
+    signInWithEmailLink(auth, savedEmail, window.location.href)
+      .then(() => {
+        localStorage.removeItem("ak_email_for_signin");
+        window.history.replaceState({}, document.title, window.location.pathname);
+      })
+      .catch((err) => {
+        setCloudSyncError(formatFirebaseAuthError(err, "Email sign-in link is invalid or expired."));
+      });
+  }, []);
+
+  // Firebase Auth Listener (All Providers + Automatic Cloud Restore / First-Time Upload)
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      firebaseUserRef.current = user;
+      if (!user) {
+        setAuthUser(null);
+        setAuthReady(true);
+        setCloudSyncStatus("idle");
+        return;
+      }
+
+      setAuthUser(toCloudAuthUser(user));
+      setAuthReady(true);
+
+      await initializeCloudForVerifiedUser(user);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Live Multi-Device Sync Listener on User Root Document
+  useEffect(() => {
+    if (!authReady || !authUser?.uid || !authUser.emailVerified) return;
+    const uid = authUser.uid;
+    const userDocPath = `users/${uid}`;
+    let initialSnapshotSeen = false;
+
+    const unsubscribe = onSnapshot(
+      doc(db, "users", uid),
+      (snap) => {
+        if (!initialSnapshotSeen) {
+          initialSnapshotSeen = true;
+          return;
+        }
+        if (!snap.exists()) return;
+        const data = snap.data();
+        if (
+          data?.lastSyncClientId &&
+          data.lastSyncClientId !== syncClientIdRef.current &&
+          !isSyncingRef.current
+        ) {
+          void fetchCloudState(uid)
+            .then((bundle) => {
+              if (bundle.exists) {
+                applyCloudBundleToLocalState(uid, bundle);
+                const nowIso = new Date().toISOString();
+                safeSetStorage(CLOUD_LAST_SYNC_AT_KEY, nowIso);
+                setLastCloudSyncAt(nowIso);
+                setCloudSyncStatus("synced");
+              }
+            })
+            .catch((err) => {
+              console.warn("Multi-device refresh skipped:", err);
+            });
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, userDocPath);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [authReady, authUser?.uid, authUser?.emailVerified]);
+
+  const signInWithGoogle = async (): Promise<{ success: boolean; error?: string }> => {
+    try {
+      setCloudSyncError(null);
+      await signInWithPopup(auth, googleProvider);
+      return { success: true };
+    } catch (err: any) {
+      const message = formatFirebaseAuthError(err, "Google Sign-In failed.");
+      setCloudSyncError(message);
+      return { success: false, error: message };
+    }
+  };
+
+  const signInWithGithub = async (): Promise<{ success: boolean; error?: string }> => {
+    try {
+      setCloudSyncError(null);
+      await signInWithPopup(auth, githubProvider);
+      return { success: true };
+    } catch (err: any) {
+      const message = formatFirebaseAuthError(err, "GitHub Sign-In failed.");
+      setCloudSyncError(message);
+      return { success: false, error: message };
+    }
+  };
+
+  const signInWithMicrosoft = async (): Promise<{ success: boolean; error?: string }> => {
+    try {
+      setCloudSyncError(null);
+      await signInWithPopup(auth, microsoftProvider);
+      return { success: true };
+    } catch (err: any) {
+      const message = formatFirebaseAuthError(err, "Microsoft Sign-In failed.");
+      setCloudSyncError(message);
+      return { success: false, error: message };
+    }
+  };
+
+  const signInWithEmailPassword = async (
+    email: string,
+    password: string
+  ): Promise<{ success: boolean; needsVerification?: boolean; error?: string }> => {
+    try {
+      setCloudSyncError(null);
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      if (!isUserVerifiedForCloud(cred.user)) {
+        try {
+          await sendEmailVerification(cred.user);
+        } catch {
+          // Avoid rate-limit failure blocking UI notice
+        }
+        return { success: true, needsVerification: true };
+      }
+      return { success: true };
+    } catch (err: any) {
+      const message = formatFirebaseAuthError(err, "Email sign-in failed.");
+      setCloudSyncError(message);
+      return { success: false, error: message };
+    }
+  };
+
+  const signUpWithEmailPassword = async (
+    email: string,
+    password: string,
+    displayName?: string
+  ): Promise<{ success: boolean; needsVerification?: boolean; error?: string }> => {
+    try {
+      setCloudSyncError(null);
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      if (displayName && displayName.trim()) {
+        await updateProfile(cred.user, { displayName: displayName.trim().slice(0, 120) });
+      }
+      await sendEmailVerification(cred.user);
+      setAuthUser(toCloudAuthUser(cred.user));
+      return { success: true, needsVerification: !cred.user.emailVerified };
+    } catch (err: any) {
+      const message = formatFirebaseAuthError(err, "Failed to create account.");
+      setCloudSyncError(message);
+      return { success: false, error: message };
+    }
+  };
+
+  const sendPasswordReset = async (
+    email: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    try {
+      setCloudSyncError(null);
+      await sendPasswordResetEmail(auth, email.trim());
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: formatFirebaseAuthError(err, "Failed to send password reset email."),
+      };
+    }
+  };
+
+  const sendEmailMagicLink = async (
+    email: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const cleanEmail = email.trim();
+    try {
+      setCloudSyncError(null);
+      await sendSignInLinkToEmail(auth, cleanEmail, {
+        url: window.location.origin,
+        handleCodeInApp: true,
+      });
+      safeSetStorage("ak_email_for_signin", cleanEmail);
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: formatFirebaseAuthError(err, "Failed to send sign-in link to your email."),
+      };
+    }
+  };
+
+  const completeEmailMagicLink = async (
+    email: string,
+    href: string = window.location.href
+  ): Promise<{ success: boolean; error?: string }> => {
+    try {
+      setCloudSyncError(null);
+      await signInWithEmailLink(auth, email.trim(), href);
+      safeRemoveStorage("ak_email_for_signin");
+      window.history.replaceState({}, document.title, window.location.pathname);
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: formatFirebaseAuthError(err, "Failed to verify email link."),
+      };
+    }
+  };
+
+  const resendEmailVerification = async (): Promise<{ success: boolean; error?: string }> => {
+    const user = auth.currentUser || firebaseUserRef.current;
+    if (!user) return { success: false, error: "Not signed in." };
+    try {
+      await sendEmailVerification(user);
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: formatFirebaseAuthError(err, "Failed to resend verification email."),
+      };
+    }
+  };
+
+  const refreshAuthVerification = async (): Promise<{ verified: boolean; error?: string }> => {
+    const user = auth.currentUser || firebaseUserRef.current;
+    if (!user) return { verified: false, error: "Not signed in." };
+    try {
+      await user.reload();
+      await user.getIdToken(true);
+      const refreshed = auth.currentUser || user;
+      firebaseUserRef.current = refreshed;
+      setAuthUser(toCloudAuthUser(refreshed));
+      const verified = isUserVerifiedForCloud(refreshed);
+      if (verified) {
+        await initializeCloudForVerifiedUser(refreshed);
+      }
+      return { verified };
+    } catch (err: any) {
+      return {
+        verified: false,
+        error: formatFirebaseAuthError(err, "Could not verify status right now."),
+      };
+    }
+  };
+
+  const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
+
+  const startPhoneOtpSignIn = async (
+    phoneNumber: string,
+    recaptchaContainerId: string
+  ): Promise<{ success: boolean; confirmation?: ConfirmationResult; error?: string }> => {
+    try {
+      setCloudSyncError(null);
+      if (recaptchaVerifierRef.current) {
+        try {
+          recaptchaVerifierRef.current.clear();
+        } catch {
+          // ignore cleanup failure
+        }
+        recaptchaVerifierRef.current = null;
+      }
+      const verifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
+        size: "invisible",
+      });
+      recaptchaVerifierRef.current = verifier;
+      const confirmation = await signInWithPhoneNumber(auth, phoneNumber.trim(), verifier);
+      return { success: true, confirmation };
+    } catch (err: any) {
+      if (recaptchaVerifierRef.current) {
+        try {
+          recaptchaVerifierRef.current.clear();
+        } catch {
+          // ignore
+        }
+        recaptchaVerifierRef.current = null;
+      }
+      const message = formatFirebaseAuthError(err, "Failed to send SMS OTP code.");
+      return { success: false, error: message };
+    }
+  };
+
+  const confirmPhoneOtpCode = async (
+    confirmation: ConfirmationResult,
+    otpCode: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    try {
+      setCloudSyncError(null);
+      await confirmation.confirm(otpCode.trim());
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: formatFirebaseAuthError(err, "Invalid OTP code."),
+      };
+    }
+  };
+
+  const signOutGoogle = async (): Promise<void> => {
+    try {
+      if (
+        firebaseUserRef.current &&
+        isUserVerifiedForCloud(firebaseUserRef.current) &&
+        (dirtyDatasetsRef.current.size > 0 ||
+          localStorage.getItem(CLOUD_PENDING_SYNC_UID_KEY) === firebaseUserRef.current.uid) &&
+        (typeof navigator === "undefined" || navigator.onLine !== false)
+      ) {
+        await executeCloudSync(false);
+      }
+    } catch {
+      // Proceed with sign-out cleanly
+    }
+
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    dirtyDatasetsRef.current.clear();
+
+    await signOut(auth);
+    firebaseUserRef.current = null;
+    setAuthUser(null);
+    resetLocalSessionToCleanGuest();
+  };
+
+  const syncNowToCloud = async (): Promise<{ success: boolean; error?: string }> => {
+    if (!firebaseUserRef.current) {
+      return { success: false, error: "Please sign in first." };
+    }
+    if (!isUserVerifiedForCloud(firebaseUserRef.current)) {
+      return { success: false, error: "Please verify your email address first." };
+    }
+    return executeCloudSync(true);
+  };
+
+  const restoreFromCloud = async (): Promise<{ success: boolean; error?: string }> => {
+    const user = firebaseUserRef.current;
+    if (!user) {
+      return { success: false, error: "Please sign in first." };
+    }
+    if (!isUserVerifiedForCloud(user)) {
+      return { success: false, error: "Please verify your email address first." };
+    }
+    try {
+      setCloudSyncStatus("syncing");
+      setCloudSyncError(null);
+      const bundle = await fetchCloudState(user.uid);
+      if (!bundle.exists) {
+        setCloudSyncStatus("synced");
+        return {
+          success: false,
+          error: "No saved cloud backup found yet for this account.",
+        };
+      }
+      applyCloudBundleToLocalState(user.uid, bundle);
+      const nowIso = new Date().toISOString();
+      safeSetStorage(CLOUD_LAST_SYNC_AT_KEY, nowIso);
+      setLastCloudSyncAt(nowIso);
+      setCloudSyncStatus("synced");
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || "Failed to restore data from cloud.";
+      setCloudSyncError(msg);
+      setCloudSyncStatus("error");
+      return { success: false, error: msg };
+    }
+  };
+
+  const deleteCloudAccountAndData = async (
+    passwordForReauth?: string
+  ): Promise<{ success: boolean; requiresPasswordReauth?: boolean; error?: string }> => {
+    const currentUser = auth.currentUser || firebaseUserRef.current;
+    if (!currentUser) {
+      return { success: false, error: "No signed-in account found." };
+    }
+
+    const uid = currentUser.uid;
+    try {
+      setCloudSyncStatus("syncing");
+      setCloudSyncError(null);
+
+      // 1. Delete all user documents in Firestore first (while auth token is still valid)
+      if (isUserVerifiedForCloud(currentUser)) {
+        await deleteAllUserCloudData(uid);
+      }
+
+      // 2. Delete Firebase Authentication account (reauthenticating with the user's provider if required)
+      try {
+        await deleteUser(currentUser);
+      } catch (authErr: any) {
+        if (authErr?.code === "auth/requires-recent-login") {
+          const providerId = currentUser.providerData?.[0]?.providerId || "";
+          if (providerId === "password" && currentUser.email) {
+            if (!passwordForReauth) {
+              setCloudSyncStatus("synced");
+              return {
+                success: false,
+                requiresPasswordReauth: true,
+                error: "Please enter your current password to confirm permanent account deletion.",
+              };
+            }
+            const cred = EmailAuthProvider.credential(currentUser.email, passwordForReauth);
+            const credResult = await reauthenticateWithCredential(currentUser, cred);
+            if (isUserVerifiedForCloud(credResult.user)) {
+              await deleteAllUserCloudData(credResult.user.uid);
+            }
+            await deleteUser(credResult.user);
+          } else if (providerId === "github.com") {
+            const credResult = await reauthenticateWithPopup(currentUser, githubProvider);
+            await deleteAllUserCloudData(credResult.user.uid);
+            await deleteUser(credResult.user);
+          } else if (providerId === "microsoft.com") {
+            const credResult = await reauthenticateWithPopup(currentUser, microsoftProvider);
+            await deleteAllUserCloudData(credResult.user.uid);
+            await deleteUser(credResult.user);
+          } else if (providerId === "phone") {
+            setCloudSyncStatus("synced");
+            return {
+              success: false,
+              error: "For security, please sign out and sign back in with Phone OTP, then tap Delete My Account.",
+            };
+          } else {
+            const credResult = await reauthenticateWithPopup(currentUser, googleProvider);
+            await deleteAllUserCloudData(credResult.user.uid);
+            await deleteUser(credResult.user);
+          }
+        } else {
+          throw authErr;
+        }
+      }
+
+      // 3. Delete local express store accounts if running locally
+      for (const acc of accountsRef.current) {
+        fetch(`/api/accounts/${encodeURIComponent(acc.id)}`, { method: "DELETE" }).catch(() => {});
+      }
+
+      // 4. Wipe local state & sign out cleanly
+      if (syncTimerRef.current) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      dirtyDatasetsRef.current.clear();
+      firebaseUserRef.current = null;
+      setAuthUser(null);
+      resetLocalSessionToCleanGuest();
+      return { success: true };
+    } catch (err: any) {
+      const code = err?.code || "";
+      let message = formatFirebaseAuthError(err, "Failed to delete account.");
+      if (code === "auth/popup-closed-by-user") {
+        message = "Re-verification window was closed. Please re-verify your login to delete your account.";
+      }
+      setCloudSyncError(message);
+      setCloudSyncStatus("error");
+      return { success: false, error: message };
+    }
+  };
+
   // Persistence Effects scoped to the active account (protected against cross-account overwrite & QuotaExceededError)
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     safeSetStorage(getAccountStorageKey(SETTINGS_KEY, activeAccountId), JSON.stringify(settings));
+    if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "settings");
   }, [settings, activeAccountId]);
 
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     safeSetStorage(getAccountStorageKey(VERSIONS_KEY, activeAccountId), JSON.stringify(priceListVersions));
+    if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "catalog");
   }, [priceListVersions, activeAccountId]);
 
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     if (activeVersionId) {
       safeSetStorage(getAccountStorageKey(ACTIVE_VERSION_KEY, activeAccountId), activeVersionId);
+      if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "catalog");
     }
   }, [activeVersionId, activeAccountId]);
 
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     safeSetStorage(getAccountStorageKey(ORDERS_KEY, activeAccountId), JSON.stringify(orders));
+    if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "orders");
   }, [orders, activeAccountId]);
 
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     safeSetStorage(getAccountStorageKey(PURCHASES_KEY, activeAccountId), JSON.stringify(purchases));
+    if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "purchases");
   }, [purchases, activeAccountId]);
 
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     safeSetStorage(getAccountStorageKey(RETURNS_KEY, activeAccountId), JSON.stringify(returns));
+    if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "returns");
   }, [returns, activeAccountId]);
 
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     safeSetStorage(getAccountStorageKey(CUSTOMERS_KEY, activeAccountId), JSON.stringify(customers));
+    if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "customers");
   }, [customers, activeAccountId]);
 
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     safeSetStorage(getAccountStorageKey(EXPENSES_KEY, activeAccountId), JSON.stringify(expenses));
+    if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "expenses");
   }, [expenses, activeAccountId]);
 
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     safeSetStorage(getAccountStorageKey(INVESTORS_KEY, activeAccountId), JSON.stringify(investors));
+    if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "investors");
   }, [investors, activeAccountId]);
 
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     safeSetStorage(getAccountStorageKey(DISTRIBUTIONS_KEY, activeAccountId), JSON.stringify(distributions));
+    if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "distributions");
   }, [distributions, activeAccountId]);
 
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     safeSetStorage(getAccountStorageKey(QUOTATIONS_KEY, activeAccountId), JSON.stringify(quotations));
+    if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "quotations");
   }, [quotations, activeAccountId]);
 
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     safeSetStorage(getAccountStorageKey(STOCK_ADJUSTMENTS_KEY, activeAccountId), JSON.stringify(stockAdjustments));
+    if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "stockAdjustments");
   }, [stockAdjustments, activeAccountId]);
 
   useEffect(() => {
     if (loadedAccountIdRef.current !== activeAccountId) return;
     safeSetStorage(getAccountStorageKey(RECOVERIES_KEY, activeAccountId), JSON.stringify(recoveries));
+    if (didMountPersistEffectsRef.current) markCloudDirty(activeAccountId, "recoveries");
   }, [recoveries, activeAccountId]);
 
   const updateSettings = (newSettings: Partial<PharmacySettings>) => {
@@ -3885,6 +4965,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     flushCurrentAccountState();
     const dataset = loadAccountDatasetFromStorage(targetId);
     applyDatasetToActiveState(targetId, dataset);
+    markCloudDirty(targetId, "settings");
   };
 
   const createAccount = (payload: {
@@ -4036,6 +5117,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setAccounts((prev) => [...prev, newAccount]);
     applyDatasetToActiveState(newId, dataset);
+    markCloudWorkspaceAllDirty(newId);
     return { success: true, account: newAccount };
   };
 
@@ -4063,6 +5145,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...(updates.salesman !== undefined ? { defaultSalesman: updates.salesman } : {}),
       };
       writeAccountDatasetToStorage(accountId, targetDataset);
+      markCloudDirty(accountId, "settings");
     }
   };
 
@@ -4095,6 +5178,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     safeSetStorage(ACCOUNTS_LIST_KEY, JSON.stringify(remaining));
     setAccounts(remaining);
+    if (remaining[0]) {
+      markCloudDirty(remaining[0].id, "settings");
+    }
     return { success: true };
   };
 
@@ -4261,6 +5347,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedDs.activeVersionId = updatedDs.priceListVersions[0].id;
       }
       writeAccountDatasetToStorage(accountId, updatedDs);
+      markCloudWorkspaceAllDirty(accountId);
       return { success: true };
     } catch {
       return { success: false, error: "Invalid JSON backup file." };
@@ -4383,6 +5470,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         getAccountSummaryStats,
         exportAccountBackupJson,
         importBackupIntoAccount,
+        authUser,
+        authReady,
+        cloudSyncStatus,
+        lastCloudSyncAt,
+        cloudSyncError,
+        signInWithGoogle,
+        signInWithGithub,
+        signInWithMicrosoft,
+        signInWithEmailPassword,
+        signUpWithEmailPassword,
+        sendPasswordReset,
+        sendEmailMagicLink,
+        completeEmailMagicLink,
+        resendEmailVerification,
+        refreshAuthVerification,
+        startPhoneOtpSignIn,
+        confirmPhoneOtpCode,
+        signOutGoogle,
+        syncNowToCloud,
+        restoreFromCloud,
+        deleteCloudAccountAndData,
       }}
     >
       {children}

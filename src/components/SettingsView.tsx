@@ -18,6 +18,11 @@ import {
   Trash2,
   RotateCcw,
   Copy,
+  Cloud,
+  CloudOff,
+  LogOut,
+  UserX,
+  X,
 } from "lucide-react";
 
 export const SettingsView: React.FC = () => {
@@ -40,10 +45,28 @@ export const SettingsView: React.FC = () => {
     importDatabaseJson,
     activeAccountId,
     activeAccount,
+    authUser,
+    authReady,
+    cloudSyncStatus,
+    lastCloudSyncAt,
+    cloudSyncError,
+    signInWithGoogle,
+    signOutGoogle,
+    syncNowToCloud,
+    restoreFromCloud,
+    deleteCloudAccountAndData,
   } = useApp();
   const [form, setForm] = useState<PharmacySettings>({ ...settings });
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [backupStatus, setBackupStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [cloudActionBusy, setCloudActionBusy] = useState<"signin" | "sync" | "restore" | "signout" | null>(null);
+  const [cloudNotice, setCloudNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [deleteAccountModalOpen, setDeleteAccountModalOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleteReauthPassword, setDeleteReauthPassword] = useState("");
+  const [needsPasswordReauth, setNeedsPasswordReauth] = useState(false);
+  const [deleteAccountBusy, setDeleteAccountBusy] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
 
   useEffect(() => {
     setForm({ ...settings });
@@ -280,13 +303,218 @@ export const SettingsView: React.FC = () => {
         <div>
           <h2 className="text-lg sm:text-xl font-bold text-slate-800 tracking-tight">Pharmacy & System Settings</h2>
           <p className="text-xs text-slate-500 mt-1">
-            Configure header credentials, licenses, default salesman, and PDF formatting.
+            Configure Google cloud backup, header credentials, licenses, default salesman, and PDF formatting.
           </p>
         </div>
         {saveSuccess && (
           <div className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold rounded-lg animate-fadeIn">
             <CheckCircle2 className="w-4 h-4" />
             <span>Saved Successfully!</span>
+          </div>
+        )}
+      </div>
+
+      {/* Google Account & Automatic Cloud Backup */}
+      <div id="cloud-account-section" className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+          <div className="flex items-center gap-2 text-slate-800 font-bold text-xs uppercase tracking-wider">
+            <Cloud className="w-4 h-4 text-blue-600" />
+            <span>Google Account &amp; Cloud Backup</span>
+          </div>
+          {authUser && (
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                cloudSyncStatus === "syncing"
+                  ? "bg-blue-50 text-blue-700 border-blue-200"
+                  : cloudSyncStatus === "offline"
+                    ? "bg-amber-50 text-amber-800 border-amber-200"
+                    : cloudSyncStatus === "error"
+                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                      : "bg-emerald-50 text-emerald-700 border-emerald-200"
+              }`}
+            >
+              {cloudSyncStatus === "syncing" ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : cloudSyncStatus === "offline" ? (
+                <CloudOff className="w-3.5 h-3.5" />
+              ) : cloudSyncStatus === "error" ? (
+                <AlertTriangle className="w-3.5 h-3.5" />
+              ) : (
+                <CheckCircle2 className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {cloudSyncStatus === "syncing"
+                  ? "Syncing..."
+                  : cloudSyncStatus === "offline"
+                    ? "Offline (Queued)"
+                    : cloudSyncStatus === "error"
+                      ? "Sync Needs Attention"
+                      : "Auto-Synced"}
+              </span>
+            </span>
+          )}
+        </div>
+
+        {(cloudNotice || cloudSyncError) && (
+          <div
+            className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+              cloudNotice?.type === "success" && !cloudSyncError
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                : "bg-red-50 border-red-200 text-red-700"
+            }`}
+          >
+            {cloudNotice?.type === "success" && !cloudSyncError ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+            )}
+            <span>{cloudSyncError || cloudNotice?.message}</span>
+          </div>
+        )}
+
+        {authUser ? (
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+              <div className="flex items-center gap-3 min-w-0">
+                {authUser.photoURL ? (
+                  <img
+                    src={authUser.photoURL}
+                    alt={authUser.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-11 h-11 rounded-full object-cover border border-slate-300 shrink-0"
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-full bg-blue-600 text-white font-bold text-base flex items-center justify-center shrink-0">
+                    {(authUser.displayName || authUser.email || "U").charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-900 truncate">{authUser.displayName}</div>
+                  <div className="text-xs text-slate-600 truncate">{authUser.email}</div>
+                  {lastCloudSyncAt && (
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Last cloud backup: {new Date(lastCloudSyncAt).toLocaleString()}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  id="btn-cloud-sync-now"
+                  disabled={cloudActionBusy !== null}
+                  onClick={async () => {
+                    setCloudNotice(null);
+                    setCloudActionBusy("sync");
+                    const res = await syncNowToCloud();
+                    setCloudActionBusy(null);
+                    if (res.success) {
+                      setCloudNotice({
+                        type: "success",
+                        message: "All invoices, stock, customers, recoveries, and settings are backed up to your Google cloud account.",
+                      });
+                    } else {
+                      setCloudNotice({ type: "error", message: res.error || "Cloud backup failed." });
+                    }
+                  }}
+                  className="px-3 py-1.5 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${cloudActionBusy === "sync" ? "animate-spin" : ""}`} />
+                  <span>{cloudActionBusy === "sync" ? "Backing up..." : "Backup Now"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  id="btn-cloud-restore-now"
+                  disabled={cloudActionBusy !== null}
+                  onClick={async () => {
+                    setCloudNotice(null);
+                    setCloudActionBusy("restore");
+                    const res = await restoreFromCloud();
+                    setCloudActionBusy(null);
+                    if (res.success) {
+                      setCloudNotice({
+                        type: "success",
+                        message: "All cloud billing records, catalogs, customers, and settings restored for this Gmail account.",
+                      });
+                    } else {
+                      setCloudNotice({ type: "error", message: res.error || "Cloud restore failed." });
+                    }
+                  }}
+                  className="px-3 py-1.5 text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5 text-blue-600" />
+                  <span>{cloudActionBusy === "restore" ? "Restoring..." : "Restore from Cloud"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  id="btn-google-signout"
+                  disabled={cloudActionBusy !== null}
+                  onClick={async () => {
+                    setCloudNotice(null);
+                    setCloudActionBusy("signout");
+                    await signOutGoogle();
+                    setCloudActionBusy(null);
+                  }}
+                  className="px-3 py-1.5 text-xs font-bold bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              Every invoice, bill, purchase, quotation, stock item, recovery, expense, customer, and setting is automatically synced to your private Google cloud account ({authUser.email}). Signing in with this same Gmail on another device restores your data automatically.
+            </p>
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-blue-50/60 border border-blue-200 rounded-xl">
+            <div className="space-y-1">
+              <div className="text-sm font-bold text-slate-900">
+                Sign in with Google for Permanent Cloud Backup
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed max-w-xl">
+                Link your billing data to your Gmail account. When you create, edit, or delete records, changes back up automatically and restore when signing in on any device or after reinstalling.
+              </p>
+            </div>
+            <button
+              type="button"
+              id="btn-google-signin"
+              disabled={!authReady || cloudActionBusy !== null}
+              onClick={async () => {
+                setCloudNotice(null);
+                setCloudActionBusy("signin");
+                const res = await signInWithGoogle();
+                setCloudActionBusy(null);
+                if (!res.success && res.error) {
+                  setCloudNotice({ type: "error", message: res.error });
+                }
+              }}
+              className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2.5 transition-colors cursor-pointer shrink-0 disabled:opacity-60"
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.37 24 12 24Z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.37 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                />
+              </svg>
+              <span>{cloudActionBusy === "signin" ? "Connecting to Google..." : "Sign in with Google"}</span>
+            </button>
           </div>
         )}
       </div>
@@ -816,6 +1044,171 @@ export const SettingsView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Account Deletion (Danger Zone) */}
+      <div id="delete-account-section" className="bg-white p-5 rounded-xl border border-red-200 shadow-sm space-y-3">
+        <div className="flex items-center gap-2 text-red-700 font-bold text-xs uppercase tracking-wider border-b border-red-100 pb-2">
+          <UserX className="w-4 h-4 text-red-600" />
+          <span>Delete My Account (Permanent)</span>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-xs font-bold text-slate-900">
+              {authUser
+                ? `Signed in as ${authUser.email}`
+                : "Sign in with Google first to delete your cloud account"}
+            </p>
+            <p className="text-[11px] text-slate-600 leading-relaxed max-w-xl">
+              Permanently deletes your billing account and removes all cloud-stored invoices, bills, purchases, quotations, products, stock, customers, expenses, recoveries, and settings. This action cannot be undone.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            id="btn-delete-my-account"
+            disabled={!authUser}
+            onClick={() => {
+              setDeleteConfirmText("");
+              setDeleteReauthPassword("");
+              setNeedsPasswordReauth(false);
+              setDeleteAccountError(null);
+              setDeleteAccountModalOpen(true);
+            }}
+            className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-500 text-white font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Delete My Account</span>
+          </button>
+        </div>
+      </div>
+
+      {/* PERMANENT ACCOUNT DELETION CONFIRMATION MODAL */}
+      {deleteAccountModalOpen && authUser && (
+        <div
+          id="delete-account-confirm-modal"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl border border-red-200 shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="p-4 sm:p-5 bg-red-50 border-b border-red-100 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-red-900">Delete My Account Permanently?</h3>
+                  <p className="text-xs text-red-700 mt-0.5">{authUser.email}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={deleteAccountBusy}
+                onClick={() => setDeleteAccountModalOpen(false)}
+                className="p-1 text-red-400 hover:text-red-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-4 text-xs text-slate-700">
+              <div className="p-3 bg-red-50/70 border border-red-200 rounded-xl text-red-800 space-y-1.5 leading-relaxed">
+                <p className="font-bold">Warning: This will permanently erase:</p>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  <li>Your cloud billing account and authentication access</li>
+                  <li>All saved workspaces, invoices, bills, purchases, and quotations</li>
+                  <li>All customer directories, stock catalogs, expenses, and recoveries</li>
+                </ul>
+                <p className="font-semibold pt-1">
+                  This action is irreversible and you will be signed out immediately.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Type <span className="font-mono text-red-600">DELETE</span> to confirm permanent account deletion:
+                </label>
+                <input
+                  id="input-confirm-delete-account"
+                  type="text"
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  placeholder="DELETE"
+                  disabled={deleteAccountBusy}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-900 font-mono text-xs focus:outline-none focus:border-red-500"
+                />
+              </div>
+
+              {needsPasswordReauth && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Enter your current password to verify deletion:
+                  </label>
+                  <input
+                    id="input-reauth-password-delete"
+                    type="password"
+                    value={deleteReauthPassword}
+                    onChange={(e) => setDeleteReauthPassword(e.target.value)}
+                    placeholder="Current account password"
+                    disabled={deleteAccountBusy}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-900 text-xs focus:outline-none focus:border-red-500"
+                  />
+                </div>
+              )}
+
+              {deleteAccountError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-red-700 font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{deleteAccountError}</span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={deleteAccountBusy}
+                  onClick={() => setDeleteAccountModalOpen(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  id="btn-confirm-delete-account"
+                  disabled={
+                    deleteAccountBusy ||
+                    deleteConfirmText.trim().toUpperCase() !== "DELETE" ||
+                    (needsPasswordReauth && !deleteReauthPassword)
+                  }
+                  onClick={async () => {
+                    setDeleteAccountError(null);
+                    setDeleteAccountBusy(true);
+                    const res = await deleteCloudAccountAndData(
+                      needsPasswordReauth ? deleteReauthPassword : undefined
+                    );
+                    setDeleteAccountBusy(false);
+                    if (res.success) {
+                      setDeleteAccountModalOpen(false);
+                      setCloudNotice({
+                        type: "success",
+                        message: "Your account and all cloud billing data have been permanently deleted, and you have been signed out.",
+                      });
+                    } else {
+                      if (res.requiresPasswordReauth) {
+                        setNeedsPasswordReauth(true);
+                      }
+                      setDeleteAccountError(res.error || "Failed to delete account.");
+                    }
+                  }}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-slate-300 disabled:text-slate-500 text-white font-bold rounded-lg cursor-pointer disabled:cursor-not-allowed flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{deleteAccountBusy ? "Deleting Account..." : "Permanently Delete Account"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CONFIRM DELETE MODAL */}
       {confirmDeleteModal && (

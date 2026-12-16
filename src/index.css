@@ -27,12 +27,14 @@
     display: none !important;
   }
 
-  body:has(> #recovery-receipt-modal) > #root {
+  body:has(> #recovery-receipt-modal) > #root,
+  body:has(> #recovery-sheet-modal) > #root {
     display: none !important;
   }
 
   #invoice-preview-modal,
   #recovery-receipt-modal,
+  #recovery-sheet-modal,
   #inventory-pdf-modal {
     position: static !important;
     background: white !important;
@@ -44,6 +46,8 @@
 
   #recovery-receipt-modal .recovery-modal-dialog,
   #recovery-receipt-modal .recovery-modal-scroll,
+  #recovery-sheet-modal .recovery-sheet-dialog,
+  #recovery-sheet-modal .recovery-sheet-scroll,
   #inventory-pdf-modal .inventory-modal-dialog,
   #inventory-pdf-modal .inventory-modal-scroll {
     max-height: none !important;
@@ -55,11 +59,13 @@
     padding: 0 !important;
     margin: 0 !important;
     max-width: 100% !important;
+    display: block !important;
   }
 
   #printable-a4-sheet:not(.thermal-receipt-sheet),
   #inventory-printable-catalog,
-  #printable-recovery-sheet:not(.compact-slip-sheet) {
+  #printable-recovery-sheet:not(.compact-slip-sheet),
+  .recovery-sheet-page {
     box-shadow: none !important;
     border: none !important;
     width: 100% !important;
@@ -67,6 +73,11 @@
     min-height: auto !important;
     padding: 0 !important;
     margin: 0 !important;
+  }
+
+  .recovery-sheet-page-break {
+    page-break-after: always;
+    break-after: page;
   }
 
   #printable-a4-sheet.thermal-receipt-sheet,

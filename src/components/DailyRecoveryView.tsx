@@ -9,6 +9,7 @@ import {
 } from "../utils/pdfGenerator";
 import { ConfirmDeleteModal } from "./ConfirmDeleteModal";
 import { RecoveryReceiptModal } from "./RecoveryReceiptModal";
+import { RecoverySheetModal } from "./RecoverySheetModal";
 import {
   HandCoins,
   Plus,
@@ -33,6 +34,7 @@ import {
   Clock,
   ArrowRight,
   Wallet,
+  ClipboardList,
 } from "lucide-react";
 
 const PAYMENT_METHODS: RecoveryPaymentMethod[] = [
@@ -105,6 +107,7 @@ export const DailyRecoveryView: React.FC = () => {
   const [isFormOpen, setIsFormOpen] = useState<boolean>(false);
   const [editingRecord, setEditingRecord] = useState<RecoveryRecord | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<RecoveryRecord | null>(null);
+  const [isSheetBuilderOpen, setIsSheetBuilderOpen] = useState<boolean>(false);
   const [deletingRecord, setDeletingRecord] = useState<RecoveryRecord | null>(null);
   const [selectedRecoveryIds, setSelectedRecoveryIds] = useState<string[]>([]);
   const [isConfirmBulkDeleteOpen, setIsConfirmBulkDeleteOpen] = useState<boolean>(false);
@@ -618,6 +621,16 @@ export const DailyRecoveryView: React.FC = () => {
           >
             <Plus className="w-4 h-4" />
             <span>Add Recovery &amp; Receipt</span>
+          </button>
+
+          <button
+            id="btn-open-recovery-sheet"
+            type="button"
+            onClick={() => setIsSheetBuilderOpen(true)}
+            className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm rounded-lg shadow-sm flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
+          >
+            <ClipboardList className="w-4 h-4 text-emerald-400" />
+            <span>Add Recovery Sheet Slot (1–100 Pages)</span>
           </button>
 
           <button
@@ -1511,6 +1524,15 @@ export const DailyRecoveryView: React.FC = () => {
         <RecoveryReceiptModal
           recovery={receiptPreview}
           onClose={() => setReceiptPreview(null)}
+        />
+      )}
+
+      {/* Handwritten Daily Recovery Sheet (1-100 Pages) Builder Modal */}
+      {isSheetBuilderOpen && (
+        <RecoverySheetModal
+          defaultDate={selectedDate}
+          pendingParties={customersWithPendingDues}
+          onClose={() => setIsSheetBuilderOpen(false)}
         />
       )}
 

@@ -17,10 +17,50 @@
         "email": { "type": "string", "maxLength": 256 },
         "displayName": { "type": "string", "maxLength": 128 },
         "photoURL": { "type": "string", "maxLength": 1024 },
+        "activeAccountId": { "type": "string", "maxLength": 128 },
+        "workspaceIds": { "type": "array", "description": "List of workspace account IDs (max 50)" },
+        "lastSyncClientId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "email"]
+      "required": ["uid", "email", "activeAccountId", "workspaceIds", "lastSyncClientId", "createdAt", "updatedAt"]
+    },
+    "WorkspaceAccount": {
+      "title": "WorkspaceAccount",
+      "description": "Cloud-synced distribution / pharmacy workspace metadata belonging to a user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "businessType": { "type": "string", "maxLength": 100 },
+        "city": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 300 },
+        "salesman": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "colorTag": { "type": "string", "maxLength": 32 },
+        "isDefault": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "businessType", "isDefault", "createdAt", "updatedAt"]
+    },
+    "WorkspaceDataset": {
+      "title": "WorkspaceDataset",
+      "description": "Chunked native map/array dataset for billing records, catalog, settings, and recovery sheets",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "datasetKey": { "type": "string", "maxLength": 64 },
+        "partIndex": { "type": "number" },
+        "totalParts": { "type": "number" },
+        "syncClientId": { "type": "string", "maxLength": 128 },
+        "payload": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "workspaceId", "datasetKey", "partIndex", "totalParts", "syncClientId", "payload", "updatedAt"]
     },
     "PharmacySettings": {
       "title": "PharmacySettings",
@@ -241,6 +281,14 @@
     "/users/{userId}": {
       "schema": "UserProfile",
       "description": "User account profile root document"
+    },
+    "/users/{userId}/workspaces/{workspaceId}": {
+      "schema": "WorkspaceAccount",
+      "description": "Cloud-synced distribution workspace metadata"
+    },
+    "/users/{userId}/workspaces/{workspaceId}/datasets/{datasetId}": {
+      "schema": "WorkspaceDataset",
+      "description": "Cloud-synced workspace billing dataset chunk"
     },
     "/users/{userId}/settings/{settingId}": {
       "schema": "PharmacySettings",

@@ -20,6 +20,7 @@ import { AccountsView } from "./components/AccountsView";
 import { OrderReviewModal } from "./components/OrderReviewModal";
 import { InvoicePreviewModal } from "./components/InvoicePreviewModal";
 import { OfflineIndicator } from "./components/OfflineIndicator";
+import { AuthGate } from "./components/AuthGate";
 import { Order } from "./types";
 
 const MainContent: React.FC = () => {
@@ -144,7 +145,9 @@ const MainContent: React.FC = () => {
 export default function App() {
   return (
     <AppProvider>
-      <MainContent />
+      <AuthGate>
+        <MainContent />
+      </AuthGate>
     </AppProvider>
   );
 }
