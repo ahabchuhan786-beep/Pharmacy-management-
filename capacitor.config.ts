@@ -6,6 +6,17 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
+    allowNavigation: [
+      'celestial-icon-0xctm.firebaseapp.com',
+      'celestial-icon-0xctm.web.app',
+      'accounts.google.com',
+      '*.google.com',
+      'github.com',
+      '*.github.com',
+      'login.microsoftonline.com',
+      'login.live.com',
+      '*.microsoftonline.com',
+    ],
   },
   android: {
     allowMixedContent: true,

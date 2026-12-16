@@ -27,10 +27,7 @@ service cloud.firestore {
     function isVerifiedOwner(userId) {
       return isSignedIn() &&
         request.auth.uid == userId &&
-        (
-          request.auth.token.email_verified == true ||
-          (request.auth.token.firebase.sign_in_provider == 'phone' && request.auth.token.phone_number is string)
-        );
+        request.auth.token.email_verified == true;
     }
 
     function isAdmin() {

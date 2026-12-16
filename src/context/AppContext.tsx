@@ -47,23 +47,21 @@ import {
 } from "../data/defaultData";
 import { convertRupeesToWords } from "../utils/numberToWords";
 import { findMatchingProducts } from "../utils/fuzzyMatch";
+import { Capacitor } from "@capacitor/core";
 import {
-  ConfirmationResult,
+  AuthProvider,
   createUserWithEmailAndPassword,
   deleteUser,
   EmailAuthProvider,
-  isSignInWithEmailLink,
+  getRedirectResult,
   onAuthStateChanged,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
-  RecaptchaVerifier,
   sendEmailVerification,
   sendPasswordResetEmail,
-  sendSignInLinkToEmail,
   signInWithEmailAndPassword,
-  signInWithEmailLink,
-  signInWithPhoneNumber,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type User,
@@ -95,7 +93,6 @@ export interface CloudAuthUser {
   photoURL: string;
   emailVerified: boolean;
   providerId: string;
-  phoneNumber?: string;
 }
 
 export type CloudSyncStatus = "idle" | "syncing" | "synced" | "offline" | "error";
@@ -335,21 +332,8 @@ interface AppContextType {
     displayName?: string
   ) => Promise<{ success: boolean; needsVerification?: boolean; error?: string }>;
   sendPasswordReset: (email: string) => Promise<{ success: boolean; error?: string }>;
-  sendEmailMagicLink: (email: string) => Promise<{ success: boolean; error?: string }>;
-  completeEmailMagicLink: (
-    email: string,
-    href?: string
-  ) => Promise<{ success: boolean; error?: string }>;
   resendEmailVerification: () => Promise<{ success: boolean; error?: string }>;
   refreshAuthVerification: () => Promise<{ verified: boolean; error?: string }>;
-  startPhoneOtpSignIn: (
-    phoneNumber: string,
-    recaptchaContainerId: string
-  ) => Promise<{ success: boolean; confirmation?: ConfirmationResult; error?: string }>;
-  confirmPhoneOtpCode: (
-    confirmation: ConfirmationResult,
-    otpCode: string
-  ) => Promise<{ success: boolean; error?: string }>;
   signOutGoogle: () => Promise<void>;
   syncNowToCloud: () => Promise<{ success: boolean; error?: string }>;
   restoreFromCloud: () => Promise<{ success: boolean; error?: string }>;
@@ -1592,44 +1576,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const isUserVerifiedForCloud = (user: User | null): boolean => {
-    if (!user) return false;
-    const primaryProvider = user.providerData?.[0]?.providerId || "";
-    return Boolean(user.emailVerified || (primaryProvider === "phone" && user.phoneNumber));
+    return Boolean(user && user.emailVerified);
   };
 
   const toCloudAuthUser = (user: User): CloudAuthUser => {
-    const primaryProvider =
-      user.providerData?.[0]?.providerId || (user.phoneNumber ? "phone" : "password");
+    const primaryProvider = user.providerData?.[0]?.providerId || "password";
     return {
       uid: user.uid,
-      email: user.email || user.phoneNumber || "",
-      displayName:
-        user.displayName ||
-        user.email?.split("@")[0] ||
-        user.phoneNumber ||
-        "User",
+      email: user.email || "",
+      displayName: user.displayName || user.email?.split("@")[0] || "User",
       photoURL: user.photoURL || "",
       emailVerified: isUserVerifiedForCloud(user),
       providerId: primaryProvider,
-      phoneNumber: user.phoneNumber || undefined,
     };
   };
 
   const formatFirebaseAuthError = (err: any, fallbackMsg: string): string => {
     const code = err?.code || "";
+    const host = typeof window !== "undefined" ? window.location.hostname : "localhost";
     switch (code) {
       case "auth/popup-closed-by-user":
+      case "auth/cancelled-popup-request":
         return "Sign-in window was closed before completing login.";
       case "auth/popup-blocked":
-        return "Popup was blocked by browser. Allow popups or use Email / Phone sign-in.";
+        return "Popup was blocked by your browser. Redirecting to sign-in page instead...";
       case "auth/operation-not-allowed":
         return "This sign-in provider is not enabled yet in Firebase Console Authentication > Sign-in method.";
       case "auth/unauthorized-domain":
-        return "This app domain is not added to Firebase Console Authorized domains.";
+        return `Domain "${host}" is not authorized in Firebase Console > Authentication > Settings > Authorized domains.`;
       case "auth/invalid-credential":
       case "auth/wrong-password":
       case "auth/user-not-found":
-        return "Invalid email or password. Please check your credentials and try again.";
+        return "No account found for this email/password, or password is incorrect. Create an account first before signing in.";
       case "auth/email-already-in-use":
         return "An account already exists with this email address. Please sign in instead.";
       case "auth/weak-password":
@@ -1640,12 +1618,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return "Too many attempts. Please wait a few moments before trying again.";
       case "auth/account-exists-with-different-credential":
         return "An account already exists with this email using another sign-in method (such as Google or Email). Sign in with that method first.";
-      case "auth/invalid-phone-number":
-        return "Enter a valid phone number with country code (e.g. +923001234567).";
-      case "auth/invalid-verification-code":
-        return "Invalid OTP verification code. Please check the SMS code and try again.";
-      case "auth/code-expired":
-        return "OTP verification code expired. Please request a new code.";
       default:
         return err?.message || fallbackMsg;
     }
@@ -1714,22 +1686,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Complete passwordless Email Magic Link on arrival if URL contains a Firebase email sign-in link
+  // Process pending OAuth redirect results (used on Android APK WebView & mobile redirect fallback)
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (!isSignInWithEmailLink(auth, window.location.href)) return;
-
-    const savedEmail = localStorage.getItem("ak_email_for_signin");
-    if (!savedEmail) return;
-
-    signInWithEmailLink(auth, savedEmail, window.location.href)
-      .then(() => {
-        localStorage.removeItem("ak_email_for_signin");
-        window.history.replaceState({}, document.title, window.location.pathname);
-      })
-      .catch((err) => {
-        setCloudSyncError(formatFirebaseAuthError(err, "Email sign-in link is invalid or expired."));
-      });
+    getRedirectResult(auth).catch((err) => {
+      if (err?.code) {
+        setCloudSyncError(formatFirebaseAuthError(err, "Sign-in redirect could not be completed."));
+      }
+    });
   }, []);
 
   // Firebase Auth Listener (All Providers + Automatic Cloud Restore / First-Time Upload)
@@ -1796,40 +1760,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => unsubscribe();
   }, [authReady, authUser?.uid, authUser?.emailVerified]);
 
-  const signInWithGoogle = async (): Promise<{ success: boolean; error?: string }> => {
+  const signInWithOAuthProvider = async (
+    provider: AuthProvider,
+    fallbackLabel: string
+  ): Promise<{ success: boolean; error?: string }> => {
     try {
       setCloudSyncError(null);
-      await signInWithPopup(auth, googleProvider);
+      if (Capacitor.isNativePlatform()) {
+        await signInWithRedirect(auth, provider);
+        return { success: true };
+      }
+      await signInWithPopup(auth, provider);
       return { success: true };
     } catch (err: any) {
-      const message = formatFirebaseAuthError(err, "Google Sign-In failed.");
+      if (err?.code === "auth/popup-blocked") {
+        try {
+          await signInWithRedirect(auth, provider);
+          return { success: true };
+        } catch (redirectErr: any) {
+          const redirectMessage = formatFirebaseAuthError(redirectErr, fallbackLabel);
+          setCloudSyncError(redirectMessage);
+          return { success: false, error: redirectMessage };
+        }
+      }
+      const message = formatFirebaseAuthError(err, fallbackLabel);
       setCloudSyncError(message);
       return { success: false, error: message };
     }
+  };
+
+  const signInWithGoogle = async (): Promise<{ success: boolean; error?: string }> => {
+    return signInWithOAuthProvider(googleProvider, "Google Sign-In failed.");
   };
 
   const signInWithGithub = async (): Promise<{ success: boolean; error?: string }> => {
-    try {
-      setCloudSyncError(null);
-      await signInWithPopup(auth, githubProvider);
-      return { success: true };
-    } catch (err: any) {
-      const message = formatFirebaseAuthError(err, "GitHub Sign-In failed.");
-      setCloudSyncError(message);
-      return { success: false, error: message };
-    }
+    return signInWithOAuthProvider(githubProvider, "GitHub Sign-In failed.");
   };
 
   const signInWithMicrosoft = async (): Promise<{ success: boolean; error?: string }> => {
-    try {
-      setCloudSyncError(null);
-      await signInWithPopup(auth, microsoftProvider);
-      return { success: true };
-    } catch (err: any) {
-      const message = formatFirebaseAuthError(err, "Microsoft Sign-In failed.");
-      setCloudSyncError(message);
-      return { success: false, error: message };
-    }
+    return signInWithOAuthProvider(microsoftProvider, "Microsoft Sign-In failed.");
   };
 
   const signInWithEmailPassword = async (
@@ -1891,44 +1860,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const sendEmailMagicLink = async (
-    email: string
-  ): Promise<{ success: boolean; error?: string }> => {
-    const cleanEmail = email.trim();
-    try {
-      setCloudSyncError(null);
-      await sendSignInLinkToEmail(auth, cleanEmail, {
-        url: window.location.origin,
-        handleCodeInApp: true,
-      });
-      safeSetStorage("ak_email_for_signin", cleanEmail);
-      return { success: true };
-    } catch (err: any) {
-      return {
-        success: false,
-        error: formatFirebaseAuthError(err, "Failed to send sign-in link to your email."),
-      };
-    }
-  };
-
-  const completeEmailMagicLink = async (
-    email: string,
-    href: string = window.location.href
-  ): Promise<{ success: boolean; error?: string }> => {
-    try {
-      setCloudSyncError(null);
-      await signInWithEmailLink(auth, email.trim(), href);
-      safeRemoveStorage("ak_email_for_signin");
-      window.history.replaceState({}, document.title, window.location.pathname);
-      return { success: true };
-    } catch (err: any) {
-      return {
-        success: false,
-        error: formatFirebaseAuthError(err, "Failed to verify email link."),
-      };
-    }
-  };
-
   const resendEmailVerification = async (): Promise<{ success: boolean; error?: string }> => {
     const user = auth.currentUser || firebaseUserRef.current;
     if (!user) return { success: false, error: "Not signed in." };
@@ -1961,58 +1892,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return {
         verified: false,
         error: formatFirebaseAuthError(err, "Could not verify status right now."),
-      };
-    }
-  };
-
-  const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
-
-  const startPhoneOtpSignIn = async (
-    phoneNumber: string,
-    recaptchaContainerId: string
-  ): Promise<{ success: boolean; confirmation?: ConfirmationResult; error?: string }> => {
-    try {
-      setCloudSyncError(null);
-      if (recaptchaVerifierRef.current) {
-        try {
-          recaptchaVerifierRef.current.clear();
-        } catch {
-          // ignore cleanup failure
-        }
-        recaptchaVerifierRef.current = null;
-      }
-      const verifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
-        size: "invisible",
-      });
-      recaptchaVerifierRef.current = verifier;
-      const confirmation = await signInWithPhoneNumber(auth, phoneNumber.trim(), verifier);
-      return { success: true, confirmation };
-    } catch (err: any) {
-      if (recaptchaVerifierRef.current) {
-        try {
-          recaptchaVerifierRef.current.clear();
-        } catch {
-          // ignore
-        }
-        recaptchaVerifierRef.current = null;
-      }
-      const message = formatFirebaseAuthError(err, "Failed to send SMS OTP code.");
-      return { success: false, error: message };
-    }
-  };
-
-  const confirmPhoneOtpCode = async (
-    confirmation: ConfirmationResult,
-    otpCode: string
-  ): Promise<{ success: boolean; error?: string }> => {
-    try {
-      setCloudSyncError(null);
-      await confirmation.confirm(otpCode.trim());
-      return { success: true };
-    } catch (err: any) {
-      return {
-        success: false,
-        error: formatFirebaseAuthError(err, "Invalid OTP code."),
       };
     }
   };
@@ -2134,12 +2013,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const credResult = await reauthenticateWithPopup(currentUser, microsoftProvider);
             await deleteAllUserCloudData(credResult.user.uid);
             await deleteUser(credResult.user);
-          } else if (providerId === "phone") {
-            setCloudSyncStatus("synced");
-            return {
-              success: false,
-              error: "For security, please sign out and sign back in with Phone OTP, then tap Delete My Account.",
-            };
           } else {
             const credResult = await reauthenticateWithPopup(currentUser, googleProvider);
             await deleteAllUserCloudData(credResult.user.uid);
@@ -5481,12 +5354,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         signInWithEmailPassword,
         signUpWithEmailPassword,
         sendPasswordReset,
-        sendEmailMagicLink,
-        completeEmailMagicLink,
         resendEmailVerification,
         refreshAuthVerification,
-        startPhoneOtpSignIn,
-        confirmPhoneOtpCode,
         signOutGoogle,
         syncNowToCloud,
         restoreFromCloud,

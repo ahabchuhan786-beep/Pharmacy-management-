@@ -1,12 +1,8 @@
-import React, { useState, useEffect } from "react";
-import { ConfirmationResult, isSignInWithEmailLink } from "firebase/auth";
-import { auth } from "../firebase";
+import React, { useState, useEffect, useRef } from "react";
 import { useApp } from "../context/AppContext";
 import {
   Mail,
   Lock,
-  Phone,
-  Link2,
   User as UserIcon,
   Eye,
   EyeOff,
@@ -17,9 +13,9 @@ import {
   Cloud,
   ArrowRight,
   LogOut,
+  UserPlus,
 } from "lucide-react";
 
-type AuthMethodTab = "email" | "magic-link" | "phone";
 type EmailMode = "signin" | "signup" | "reset";
 
 export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -37,43 +33,69 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     signInWithEmailPassword,
     signUpWithEmailPassword,
     sendPasswordReset,
-    sendEmailMagicLink,
-    completeEmailMagicLink,
     resendEmailVerification,
     refreshAuthVerification,
-    startPhoneOtpSignIn,
-    confirmPhoneOtpCode,
     signOutGoogle,
   } = useApp();
 
-  const [methodTab, setMethodTab] = useState<AuthMethodTab>("email");
   const [emailMode, setEmailMode] = useState<EmailMode>("signin");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-
-  const [magicEmail, setMagicEmail] = useState("");
-  const [linkCompleteEmail, setLinkCompleteEmail] = useState("");
-  const [needsLinkEmailConfirm, setNeedsLinkEmailConfirm] = useState(false);
-
-  const [phoneInput, setPhoneInput] = useState("+92");
-  const [otpInput, setOtpInput] = useState("");
-  const [phoneConfirmation, setPhoneConfirmation] = useState<ConfirmationResult | null>(null);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [showSuggestSignup, setShowSuggestSignup] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const verifyPollingRef = useRef(false);
 
+  // Cooldown timer for Resend Verification Email
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (isSignInWithEmailLink(auth, window.location.href)) {
-      const stored = localStorage.getItem("ak_email_for_signin");
-      if (!stored) {
-        setNeedsLinkEmailConfirm(true);
+    if (resendCooldown <= 0) return;
+    const t = window.setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [resendCooldown]);
+
+  // Real-time background check for inbox email verification (focus, visibility, and 3.5s interval)
+  useEffect(() => {
+    if (!authReady || !authUser || authUser.emailVerified) return;
+
+    const runCheck = async () => {
+      if (verifyPollingRef.current) return;
+      verifyPollingRef.current = true;
+      try {
+        await refreshAuthVerification();
+      } finally {
+        verifyPollingRef.current = false;
       }
-    }
-  }, []);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void runCheck();
+      }
+    };
+    const handleFocus = () => {
+      void runCheck();
+    };
+
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void runCheck();
+      }
+    }, 3500);
+
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(intervalId);
+    };
+  }, [authReady, authUser?.uid, authUser?.emailVerified]);
 
   if (!authReady) {
     return (
@@ -102,7 +124,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     return <>{children}</>;
   }
 
-  // Signed in with Email/Password but waiting on inbox email verification
+  // Signed in but waiting on real-time inbox email verification
   if (authUser && !authUser.emailVerified) {
     return (
       <div
@@ -114,7 +136,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shrink-0">
               <Mail className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-base sm:text-lg font-bold text-slate-900">
                 Verify Your Email Address
               </h2>
@@ -122,13 +144,17 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </div>
           </div>
 
-          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 leading-relaxed space-y-1.5">
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 leading-relaxed space-y-2">
             <p>
               We sent a verification link to <strong>{authUser.email}</strong>.
             </p>
             <p>
-              Please open your email inbox (or Spam folder), click the verification link, and then tap <strong>I&apos;ve Verified — Enter App</strong>.
+              Open your email inbox (or Spam folder) and tap the verification link. The app checks automatically in real time and will unlock as soon as you verify.
             </p>
+            <div className="flex items-center gap-2 pt-1 text-[11px] font-semibold text-blue-700">
+              <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span>Listening in real time for verification...</span>
+            </div>
           </div>
 
           {(errorMsg || cloudSyncError) && (
@@ -159,7 +185,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 if (!res.verified) {
                   setErrorMsg(
                     res.error ||
-                      "Email is not verified yet. Please click the verification link sent to your email first."
+                      "Email is not verified yet. Please click the verification link in your inbox first."
                   );
                 }
               }}
@@ -174,7 +200,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <button
               type="button"
               id="btn-resend-verification"
-              disabled={busyAction !== null}
+              disabled={busyAction !== null || resendCooldown > 0}
               onClick={async () => {
                 setErrorMsg(null);
                 setSuccessMsg(null);
@@ -182,6 +208,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 const res = await resendEmailVerification();
                 setBusyAction(null);
                 if (res.success) {
+                  setResendCooldown(60);
                   setSuccessMsg("Verification email sent again. Check your inbox and Spam folder.");
                 } else {
                   setErrorMsg(res.error || "Failed to resend email.");
@@ -189,7 +216,11 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
               }}
               className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl cursor-pointer disabled:opacity-60"
             >
-              {busyAction === "resend" ? "Sending..." : "Resend Verification Email"}
+              {busyAction === "resend"
+                ? "Sending..."
+                : resendCooldown > 0
+                  ? `Resend Available in ${resendCooldown}s`
+                  : "Resend Verification Email"}
             </button>
 
             <button
@@ -202,7 +233,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
               className="w-full py-2 px-4 text-slate-600 hover:text-slate-900 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Sign in with a Different Account</span>
+              <span>Use a Different Account</span>
             </button>
           </div>
         </div>
@@ -222,6 +253,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   ) => {
     setErrorMsg(null);
     setSuccessMsg(null);
+    setShowSuggestSignup(false);
     setBusyAction(provider);
     const res = await fn();
     setBusyAction(null);
@@ -234,6 +266,8 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
+    setShowSuggestSignup(false);
+
     if (!email.trim()) {
       setErrorMsg("Please enter your email address.");
       return;
@@ -257,94 +291,46 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       return;
     }
 
-    setBusyAction("email");
     if (emailMode === "signup") {
+      if (password !== confirmPassword) {
+        setErrorMsg("Passwords do not match. Please re-enter the same password.");
+        return;
+      }
+      setBusyAction("email");
       const res = await signUpWithEmailPassword(email, password, fullName);
       setBusyAction(null);
       if (!res.success) {
         setErrorMsg(res.error || "Could not create account.");
       } else if (res.needsVerification) {
-        setSuccessMsg("Account created! Please verify your email using the link we sent.");
+        setResendCooldown(60);
+        setSuccessMsg("Account created! Please verify your email using the link sent to your inbox.");
       }
     } else {
+      setBusyAction("email");
       const res = await signInWithEmailPassword(email, password);
       setBusyAction(null);
       if (!res.success) {
-        setErrorMsg(res.error || "Sign-in failed.");
+        const msg = res.error || "Sign-in failed.";
+        setErrorMsg(msg);
+        if (
+          msg.toLowerCase().includes("create an account") ||
+          msg.toLowerCase().includes("no account found")
+        ) {
+          setShowSuggestSignup(true);
+        }
+      } else if (res.needsVerification) {
+        setResendCooldown(60);
       }
     }
   };
 
-  const handleSendMagicLink = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    if (!magicEmail.trim()) {
-      setErrorMsg("Enter your email address to receive a sign-in link.");
-      return;
-    }
-    setBusyAction("magic");
-    const res = await sendEmailMagicLink(magicEmail);
-    setBusyAction(null);
-    if (res.success) {
-      setSuccessMsg(`Sign-in link sent to ${magicEmail.trim()}. Open your inbox and click the link.`);
-    } else {
-      setErrorMsg(res.error || "Could not send email sign-in link.");
-    }
-  };
-
-  const handleCompleteLinkWithEmail = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    if (!linkCompleteEmail.trim()) {
-      setErrorMsg("Enter the email address where you received the sign-in link.");
-      return;
-    }
-    setBusyAction("magic-complete");
-    const res = await completeEmailMagicLink(linkCompleteEmail);
-    setBusyAction(null);
-    if (res.success) {
-      setNeedsLinkEmailConfirm(false);
-    } else {
-      setErrorMsg(res.error || "Could not verify email link.");
-    }
-  };
-
-  const handleSendPhoneOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    const cleaned = phoneInput.trim();
-    if (!cleaned || cleaned.length < 8 || !cleaned.startsWith("+")) {
-      setErrorMsg("Enter full phone number with country code, e.g. +923001234567.");
-      return;
-    }
-    setBusyAction("phone-send");
-    const res = await startPhoneOtpSignIn(cleaned, "auth-recaptcha-container");
-    setBusyAction(null);
-    if (res.success && res.confirmation) {
-      setPhoneConfirmation(res.confirmation);
-      setSuccessMsg(`OTP verification code sent via SMS to ${cleaned}.`);
-    } else {
-      setErrorMsg(res.error || "Could not send SMS OTP.");
-    }
-  };
-
-  const handleConfirmPhoneOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!phoneConfirmation) return;
-    setErrorMsg(null);
-    if (!otpInput.trim() || otpInput.trim().length < 6) {
-      setErrorMsg("Enter the 6-digit OTP code received via SMS.");
-      return;
-    }
-    setBusyAction("phone-verify");
-    const res = await confirmPhoneOtpCode(phoneConfirmation, otpInput);
-    setBusyAction(null);
-    if (!res.success) {
-      setErrorMsg(res.error || "Invalid OTP code.");
-    }
-  };
+  const combinedError = errorMsg || cloudSyncError;
+  const needsConsoleProviderEnable = Boolean(
+    combinedError && combinedError.includes("Authentication > Sign-in method")
+  );
+  const needsAuthorizedDomain = Boolean(
+    combinedError && combinedError.includes("Authorized domains")
+  );
 
   return (
     <div
@@ -360,7 +346,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <div className="min-w-0">
             <h1 className="text-lg sm:text-xl font-bold tracking-tight">PharmaFlow</h1>
             <p className="text-xs text-slate-300">
-              Sign in to access your billing account &amp; cloud backup
+              Sign in or create an account to access billing &amp; cloud backup
             </p>
           </div>
         </div>
@@ -377,40 +363,42 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </div>
           )}
 
-          {/* Complete email magic link prompt if user clicked link from another device */}
-          {needsLinkEmailConfirm && (
-            <form
-              onSubmit={handleCompleteLinkWithEmail}
-              className="p-3.5 bg-blue-50 border border-blue-200 rounded-xl space-y-2.5"
-            >
-              <p className="text-xs font-bold text-blue-900">
-                Confirm your email to complete Magic Link Sign-In
-              </p>
-              <input
-                type="email"
-                required
-                value={linkCompleteEmail}
-                onChange={(e) => setLinkCompleteEmail(e.target.value)}
-                placeholder="Enter your email address"
-                className="w-full px-3 py-2 bg-white border border-blue-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:border-blue-500"
-              />
-              <button
-                type="submit"
-                disabled={busyAction !== null}
-                className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg cursor-pointer"
-              >
-                {busyAction === "magic-complete" ? "Completing Sign-In..." : "Complete Sign-In"}
-              </button>
-            </form>
-          )}
-
-          {(errorMsg || cloudSyncError) && (
+          {combinedError && (
             <div
               id="auth-error-banner"
-              className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-semibold flex items-start gap-2"
+              className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-semibold space-y-2"
             >
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMsg || cloudSyncError}</span>
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{combinedError}</span>
+              </div>
+
+              {showSuggestSignup && emailMode === "signin" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailMode("signup");
+                    setErrorMsg(null);
+                    setShowSuggestSignup(false);
+                  }}
+                  className="w-full py-1.5 px-3 bg-red-600 hover:bg-red-700 text-white rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Create Account First</span>
+                </button>
+              )}
+
+              {needsConsoleProviderEnable && (
+                <p className="text-[11px] font-normal text-red-800 bg-white/70 p-2 rounded-lg border border-red-200">
+                  Enable this sign-in method in Firebase Console &rarr; Authentication &rarr; Sign-in method (Email/Password, GitHub, Microsoft, and Google).
+                </p>
+              )}
+
+              {needsAuthorizedDomain && typeof window !== "undefined" && (
+                <p className="text-[11px] font-normal text-red-800 bg-white/70 p-2 rounded-lg border border-red-200">
+                  Add <code className="font-mono font-bold">{window.location.hostname}</code> in Firebase Console &rarr; Authentication &rarr; Settings &rarr; Authorized domains.
+                </p>
+              )}
             </div>
           )}
 
@@ -424,7 +412,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </div>
           )}
 
-          {/* Primary Social / OAuth Sign-In Options */}
+          {/* Primary OAuth Sign-In Options */}
           <div className="space-y-2.5">
             <button
               type="button"
@@ -492,326 +480,181 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <div className="relative flex py-1 items-center">
             <div className="flex-grow border-t border-slate-200" />
             <span className="shrink mx-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Or continue with Email / Phone
+              Or continue with Email
             </span>
             <div className="flex-grow border-t border-slate-200" />
           </div>
 
-          {/* Method Switcher Tabs */}
-          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
-            <button
-              type="button"
-              id="tab-auth-email"
-              onClick={() => {
-                setMethodTab("email");
-                setErrorMsg(null);
-                setSuccessMsg(null);
-              }}
-              className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                methodTab === "email"
-                  ? "bg-white text-blue-700 shadow-2xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <Mail className="w-3.5 h-3.5" />
-              <span>Email</span>
-            </button>
-            <button
-              type="button"
-              id="tab-auth-magic-link"
-              onClick={() => {
-                setMethodTab("magic-link");
-                setErrorMsg(null);
-                setSuccessMsg(null);
-              }}
-              className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                methodTab === "magic-link"
-                  ? "bg-white text-blue-700 shadow-2xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <Link2 className="w-3.5 h-3.5" />
-              <span>Email Link</span>
-            </button>
-            <button
-              type="button"
-              id="tab-auth-phone"
-              onClick={() => {
-                setMethodTab("phone");
-                setErrorMsg(null);
-                setSuccessMsg(null);
-              }}
-              className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                methodTab === "phone"
-                  ? "bg-white text-blue-700 shadow-2xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <Phone className="w-3.5 h-3.5" />
-              <span>Phone OTP</span>
-            </button>
-          </div>
-
-          {/* Tab 1: Email & Password */}
-          {methodTab === "email" && (
-            <form onSubmit={handleEmailSubmit} className="space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex gap-3">
-                  <button
-                    type="button"
-                    id="btn-mode-signin"
-                    onClick={() => {
-                      setEmailMode("signin");
-                      setErrorMsg(null);
-                      setSuccessMsg(null);
-                    }}
-                    className={`font-bold pb-0.5 border-b-2 cursor-pointer ${
-                      emailMode === "signin"
-                        ? "text-blue-700 border-blue-600"
-                        : "text-slate-500 border-transparent hover:text-slate-800"
-                    }`}
-                  >
-                    Sign In
-                  </button>
-                  <button
-                    type="button"
-                    id="btn-mode-signup"
-                    onClick={() => {
-                      setEmailMode("signup");
-                      setErrorMsg(null);
-                      setSuccessMsg(null);
-                    }}
-                    className={`font-bold pb-0.5 border-b-2 cursor-pointer ${
-                      emailMode === "signup"
-                        ? "text-blue-700 border-blue-600"
-                        : "text-slate-500 border-transparent hover:text-slate-800"
-                    }`}
-                  >
-                    Create Account
-                  </button>
-                </div>
-                {emailMode !== "reset" && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmailMode("reset");
-                      setErrorMsg(null);
-                      setSuccessMsg(null);
-                    }}
-                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
-                  >
-                    Forgot password?
-                  </button>
-                )}
-              </div>
-
-              {emailMode === "signup" && (
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Your Name / Pharmacy Name
-                  </label>
-                  <div className="relative">
-                    <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      id="input-auth-name"
-                      type="text"
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="e.g. Nafees Pharmacy"
-                      className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Email Address *
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="input-auth-email"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              {emailMode !== "reset" && (
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Password *
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      id="input-auth-password"
-                      type={showPassword ? "text" : "password"}
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Minimum 6 characters"
-                      className="w-full pl-9 pr-9 py-2 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                      aria-label={showPassword ? "Hide password" : "Show password"}
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-              )}
-
+          {/* Email Sign In / Create Account */}
+          <form onSubmit={handleEmailSubmit} className="space-y-3">
+            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
               <button
-                type="submit"
-                id="btn-auth-email-submit"
-                disabled={busyAction !== null}
-                className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                type="button"
+                id="btn-mode-signin"
+                onClick={() => {
+                  setEmailMode("signin");
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                  setShowSuggestSignup(false);
+                }}
+                className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  emailMode === "signin"
+                    ? "bg-white text-blue-700 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
               >
-                <span>
-                  {busyAction === "email"
-                    ? "Please wait..."
-                    : emailMode === "signup"
-                      ? "Create Account & Continue"
-                      : emailMode === "reset"
-                        ? "Send Password Reset Link"
-                        : "Sign In with Email"}
-                </span>
-                <ArrowRight className="w-4 h-4" />
+                Sign In
               </button>
+              <button
+                type="button"
+                id="btn-mode-signup"
+                onClick={() => {
+                  setEmailMode("signup");
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                  setShowSuggestSignup(false);
+                }}
+                className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  emailMode === "signup"
+                    ? "bg-white text-blue-700 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Create Account
+              </button>
+            </div>
 
-              {emailMode === "reset" && (
+            {emailMode === "signin" && (
+              <div className="flex items-center justify-between text-[11px] text-slate-500 px-0.5">
+                <span>Sign in requires a created account first.</span>
                 <button
                   type="button"
-                  onClick={() => setEmailMode("signin")}
-                  className="w-full text-center text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                  onClick={() => {
+                    setEmailMode("reset");
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                    setShowSuggestSignup(false);
+                  }}
+                  className="font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
                 >
-                  Back to Sign In
+                  Forgot password?
                 </button>
-              )}
-            </form>
-          )}
+              </div>
+            )}
 
-          {/* Tab 2: Passwordless Email Link */}
-          {methodTab === "magic-link" && (
-            <form onSubmit={handleSendMagicLink} className="space-y-3">
-              <p className="text-[11px] text-slate-600 leading-relaxed">
-                Receive a one-tap sign-in link in your email inbox—no password needed.
-              </p>
+            {emailMode === "signup" && (
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Email Address *
+                  Your Name / Pharmacy Name
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
-                    id="input-magic-email"
-                    type="email"
-                    required
-                    value={magicEmail}
-                    onChange={(e) => setMagicEmail(e.target.value)}
-                    placeholder="you@example.com"
+                    id="input-auth-name"
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="e.g. Nafees Pharmacy"
                     className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-500"
                   />
                 </div>
               </div>
-              <button
-                type="submit"
-                id="btn-send-magic-link"
-                disabled={busyAction !== null}
-                className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <Link2 className="w-4 h-4" />
-                <span>{busyAction === "magic" ? "Sending Link..." : "Send Magic Sign-In Link"}</span>
-              </button>
-            </form>
-          )}
+            )}
 
-          {/* Tab 3: Phone SMS OTP */}
-          {methodTab === "phone" && (
-            <div className="space-y-3">
-              {!phoneConfirmation ? (
-                <form onSubmit={handleSendPhoneOtp} className="space-y-3">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Mobile Number (with Country Code) *
-                    </label>
-                    <div className="relative">
-                      <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        id="input-auth-phone"
-                        type="tel"
-                        required
-                        value={phoneInput}
-                        onChange={(e) => setPhoneInput(e.target.value)}
-                        placeholder="+923001234567"
-                        className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900 font-mono focus:outline-none focus:border-blue-500"
-                      />
-                    </div>
-                  </div>
-                  <button
-                    type="submit"
-                    id="btn-send-phone-otp"
-                    disabled={busyAction !== null}
-                    className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
-                  >
-                    <span>
-                      {busyAction === "phone-send" ? "Sending OTP..." : "Send SMS Verification Code"}
-                    </span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </form>
-              ) : (
-                <form onSubmit={handleConfirmPhoneOtp} className="space-y-3">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Enter 6-Digit SMS OTP Code *
-                    </label>
-                    <input
-                      id="input-auth-otp"
-                      type="text"
-                      inputMode="numeric"
-                      required
-                      maxLength={6}
-                      value={otpInput}
-                      onChange={(e) => setOtpInput(e.target.value)}
-                      placeholder="123456"
-                      className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm text-center tracking-widest font-mono font-bold text-slate-900 focus:outline-none focus:border-blue-500"
-                    />
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPhoneConfirmation(null);
-                        setOtpInput("");
-                      }}
-                      className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
-                    >
-                      Change Number
-                    </button>
-                    <button
-                      type="submit"
-                      id="btn-verify-phone-otp"
-                      disabled={busyAction !== null}
-                      className="flex-1 py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl cursor-pointer disabled:opacity-60"
-                    >
-                      {busyAction === "phone-verify" ? "Verifying..." : "Verify & Sign In"}
-                    </button>
-                  </div>
-                </form>
-              )}
-              <div id="auth-recaptcha-container" />
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Email Address *
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  id="input-auth-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                />
+              </div>
             </div>
-          )}
+
+            {emailMode !== "reset" && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Password *
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="input-auth-password"
+                    type={showPassword ? "text" : "password"}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    className="w-full pl-9 pr-9 py-2 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {emailMode === "signup" && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Confirm Password *
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="input-auth-confirm-password"
+                    type={showPassword ? "text" : "password"}
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter your password"
+                    className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              id="btn-auth-email-submit"
+              disabled={busyAction !== null}
+              className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <span>
+                {busyAction === "email"
+                  ? "Please wait..."
+                  : emailMode === "signup"
+                    ? "Create Account & Verify Email"
+                    : emailMode === "reset"
+                      ? "Send Password Reset Link"
+                      : "Sign In"}
+              </span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+
+            {emailMode === "reset" && (
+              <button
+                type="button"
+                onClick={() => setEmailMode("signin")}
+                className="w-full text-center text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+              >
+                Back to Sign In
+              </button>
+            )}
+          </form>
 
           {/* Footer info */}
           <div className="pt-2 border-t border-slate-100 flex items-center justify-center gap-2 text-[11px] text-slate-500">

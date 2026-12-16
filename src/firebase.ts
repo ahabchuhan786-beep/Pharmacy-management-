@@ -24,12 +24,17 @@ setPersistence(auth, browserLocalPersistence).catch(() => {
 });
 
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope("email");
+googleProvider.addScope("profile");
 googleProvider.setCustomParameters({
   prompt: "select_account",
 });
 
 export const githubProvider = new GithubAuthProvider();
+githubProvider.addScope("user:email");
+
 export const microsoftProvider = new OAuthProvider("microsoft.com");
+microsoftProvider.addScope("User.Read");
 microsoftProvider.setCustomParameters({
   prompt: "select_account",
 });
