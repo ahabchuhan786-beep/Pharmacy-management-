@@ -182,5 +182,5 @@ jobs:
             "$SIGNED_APK" \
             "$DEBUG_APK" \
             --title "Pharmaflow Android APK ($TAG)" \
-            --notes "Automated Android APK build for Pharmaflow (package Com.pharmaflow.app) with Native Google Sign-In, Firebase Authentication (Email/Password, Google, GitHub, Microsoft), and Firestore Cloud Backup. Download **PharmaFlow-$TAG.apk** to install on Android." \
+            --notes "Automated Android APK build for Pharmaflow (package Com.pharmaflow.app) with Native Google Sign-In and Firestore Cloud Backup. Download **PharmaFlow-$TAG.apk** to install on Android." \
             --latest

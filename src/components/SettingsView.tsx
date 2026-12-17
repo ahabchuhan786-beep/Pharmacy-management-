@@ -63,8 +63,6 @@ export const SettingsView: React.FC = () => {
   const [cloudNotice, setCloudNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [deleteAccountModalOpen, setDeleteAccountModalOpen] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
-  const [deleteReauthPassword, setDeleteReauthPassword] = useState("");
-  const [needsPasswordReauth, setNeedsPasswordReauth] = useState(false);
   const [deleteAccountBusy, setDeleteAccountBusy] = useState(false);
   const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
 
@@ -1070,8 +1068,6 @@ export const SettingsView: React.FC = () => {
             disabled={!authUser}
             onClick={() => {
               setDeleteConfirmText("");
-              setDeleteReauthPassword("");
-              setNeedsPasswordReauth(false);
               setDeleteAccountError(null);
               setDeleteAccountModalOpen(true);
             }}
@@ -1138,23 +1134,6 @@ export const SettingsView: React.FC = () => {
                 />
               </div>
 
-              {needsPasswordReauth && (
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Enter your current password to verify deletion:
-                  </label>
-                  <input
-                    id="input-reauth-password-delete"
-                    type="password"
-                    value={deleteReauthPassword}
-                    onChange={(e) => setDeleteReauthPassword(e.target.value)}
-                    placeholder="Current account password"
-                    disabled={deleteAccountBusy}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-900 text-xs focus:outline-none focus:border-red-500"
-                  />
-                </div>
-              )}
-
               {deleteAccountError && (
                 <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-red-700 font-semibold flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -1176,15 +1155,12 @@ export const SettingsView: React.FC = () => {
                   id="btn-confirm-delete-account"
                   disabled={
                     deleteAccountBusy ||
-                    deleteConfirmText.trim().toUpperCase() !== "DELETE" ||
-                    (needsPasswordReauth && !deleteReauthPassword)
+                    deleteConfirmText.trim().toUpperCase() !== "DELETE"
                   }
                   onClick={async () => {
                     setDeleteAccountError(null);
                     setDeleteAccountBusy(true);
-                    const res = await deleteCloudAccountAndData(
-                      needsPasswordReauth ? deleteReauthPassword : undefined
-                    );
+                    const res = await deleteCloudAccountAndData();
                     setDeleteAccountBusy(false);
                     if (res.success) {
                       setDeleteAccountModalOpen(false);
@@ -1193,9 +1169,6 @@ export const SettingsView: React.FC = () => {
                         message: "Your account and all cloud billing data have been permanently deleted, and you have been signed out.",
                       });
                     } else {
-                      if (res.requiresPasswordReauth) {
-                        setNeedsPasswordReauth(true);
-                      }
                       setDeleteAccountError(res.error || "Failed to delete account.");
                     }
                   }}

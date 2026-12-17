@@ -11,11 +11,6 @@ const config: CapacitorConfig = {
       'celestial-icon-0xctm.web.app',
       'accounts.google.com',
       '*.google.com',
-      'github.com',
-      '*.github.com',
-      'login.microsoftonline.com',
-      'login.live.com',
-      '*.microsoftonline.com',
     ],
   },
   android: {

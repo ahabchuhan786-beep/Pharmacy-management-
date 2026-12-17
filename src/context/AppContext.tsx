@@ -49,23 +49,16 @@ import { convertRupeesToWords } from "../utils/numberToWords";
 import { findMatchingProducts } from "../utils/fuzzyMatch";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
-  AuthProvider,
-  createUserWithEmailAndPassword,
   deleteUser,
-  EmailAuthProvider,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
-  sendEmailVerification,
-  sendPasswordResetEmail,
   signInWithCredential,
-  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
-  updateProfile,
   type User,
 } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
@@ -73,10 +66,8 @@ import firebaseConfig from "../../firebase-applet-config.json";
 import {
   auth,
   db,
-  githubProvider,
   googleProvider,
   handleFirestoreError,
-  microsoftProvider,
   OperationType,
 } from "../firebase";
 import {
@@ -335,26 +326,10 @@ interface AppContextType {
   lastCloudSyncAt: string | null;
   cloudSyncError: string | null;
   signInWithGoogle: () => Promise<{ success: boolean; error?: string }>;
-  signInWithGithub: () => Promise<{ success: boolean; error?: string }>;
-  signInWithMicrosoft: () => Promise<{ success: boolean; error?: string }>;
-  signInWithEmailPassword: (
-    email: string,
-    password: string
-  ) => Promise<{ success: boolean; needsVerification?: boolean; error?: string }>;
-  signUpWithEmailPassword: (
-    email: string,
-    password: string,
-    displayName?: string
-  ) => Promise<{ success: boolean; needsVerification?: boolean; error?: string }>;
-  sendPasswordReset: (email: string) => Promise<{ success: boolean; error?: string }>;
-  resendEmailVerification: () => Promise<{ success: boolean; error?: string }>;
-  refreshAuthVerification: () => Promise<{ verified: boolean; error?: string }>;
   signOutGoogle: () => Promise<void>;
   syncNowToCloud: () => Promise<{ success: boolean; error?: string }>;
   restoreFromCloud: () => Promise<{ success: boolean; error?: string }>;
-  deleteCloudAccountAndData: (
-    passwordForReauth?: string
-  ) => Promise<{ success: boolean; requiresPasswordReauth?: boolean; error?: string }>;
+  deleteCloudAccountAndData: () => Promise<{ success: boolean; error?: string }>;
 }
 
 const AppContext = createContext<AppContextType | null>(null);
@@ -1780,35 +1755,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => unsubscribe();
   }, [authReady, authUser?.uid, authUser?.emailVerified]);
 
-  const signInWithOAuthProvider = async (
-    provider: AuthProvider,
-    fallbackLabel: string
-  ): Promise<{ success: boolean; error?: string }> => {
-    try {
-      setCloudSyncError(null);
-      if (Capacitor.isNativePlatform()) {
-        await signInWithRedirect(auth, provider);
-        return { success: true };
-      }
-      await signInWithPopup(auth, provider);
-      return { success: true };
-    } catch (err: any) {
-      if (err?.code === "auth/popup-blocked") {
-        try {
-          await signInWithRedirect(auth, provider);
-          return { success: true };
-        } catch (redirectErr: any) {
-          const redirectMessage = formatFirebaseAuthError(redirectErr, fallbackLabel);
-          setCloudSyncError(redirectMessage);
-          return { success: false, error: redirectMessage };
-        }
-      }
-      const message = formatFirebaseAuthError(err, fallbackLabel);
-      setCloudSyncError(message);
-      return { success: false, error: message };
-    }
-  };
-
   const signInWithGoogle = async (): Promise<{ success: boolean; error?: string }> => {
     if (Capacitor.isNativePlatform()) {
       try {
@@ -1835,109 +1781,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, error: message };
       }
     }
-    return signInWithOAuthProvider(googleProvider, "Google Sign-In failed.");
-  };
 
-  const signInWithGithub = async (): Promise<{ success: boolean; error?: string }> => {
-    return signInWithOAuthProvider(githubProvider, "GitHub Sign-In failed.");
-  };
-
-  const signInWithMicrosoft = async (): Promise<{ success: boolean; error?: string }> => {
-    return signInWithOAuthProvider(microsoftProvider, "Microsoft Sign-In failed.");
-  };
-
-  const signInWithEmailPassword = async (
-    email: string,
-    password: string
-  ): Promise<{ success: boolean; needsVerification?: boolean; error?: string }> => {
     try {
       setCloudSyncError(null);
-      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      if (!isUserVerifiedForCloud(cred.user)) {
+      await signInWithPopup(auth, googleProvider);
+      return { success: true };
+    } catch (err: any) {
+      if (err?.code === "auth/popup-blocked") {
         try {
-          await sendEmailVerification(cred.user);
-        } catch {
-          // Avoid rate-limit failure blocking UI notice
+          await signInWithRedirect(auth, googleProvider);
+          return { success: true };
+        } catch (redirectErr: any) {
+          const redirectMessage = formatFirebaseAuthError(redirectErr, "Google Sign-In failed.");
+          setCloudSyncError(redirectMessage);
+          return { success: false, error: redirectMessage };
         }
-        return { success: true, needsVerification: true };
       }
-      return { success: true };
-    } catch (err: any) {
-      const message = formatFirebaseAuthError(err, "Email sign-in failed.");
+      const message = formatFirebaseAuthError(err, "Google Sign-In failed.");
       setCloudSyncError(message);
       return { success: false, error: message };
-    }
-  };
-
-  const signUpWithEmailPassword = async (
-    email: string,
-    password: string,
-    displayName?: string
-  ): Promise<{ success: boolean; needsVerification?: boolean; error?: string }> => {
-    try {
-      setCloudSyncError(null);
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      if (displayName && displayName.trim()) {
-        await updateProfile(cred.user, { displayName: displayName.trim().slice(0, 120) });
-      }
-      await sendEmailVerification(cred.user);
-      setAuthUser(toCloudAuthUser(cred.user));
-      return { success: true, needsVerification: !cred.user.emailVerified };
-    } catch (err: any) {
-      const message = formatFirebaseAuthError(err, "Failed to create account.");
-      setCloudSyncError(message);
-      return { success: false, error: message };
-    }
-  };
-
-  const sendPasswordReset = async (
-    email: string
-  ): Promise<{ success: boolean; error?: string }> => {
-    try {
-      setCloudSyncError(null);
-      await sendPasswordResetEmail(auth, email.trim());
-      return { success: true };
-    } catch (err: any) {
-      return {
-        success: false,
-        error: formatFirebaseAuthError(err, "Failed to send password reset email."),
-      };
-    }
-  };
-
-  const resendEmailVerification = async (): Promise<{ success: boolean; error?: string }> => {
-    const user = auth.currentUser || firebaseUserRef.current;
-    if (!user) return { success: false, error: "Not signed in." };
-    try {
-      await sendEmailVerification(user);
-      return { success: true };
-    } catch (err: any) {
-      return {
-        success: false,
-        error: formatFirebaseAuthError(err, "Failed to resend verification email."),
-      };
-    }
-  };
-
-  const refreshAuthVerification = async (): Promise<{ verified: boolean; error?: string }> => {
-    const user = auth.currentUser || firebaseUserRef.current;
-    if (!user) return { verified: false, error: "Not signed in." };
-    try {
-      await user.reload();
-      await user.getIdToken(true);
-      const refreshed = auth.currentUser || user;
-      firebaseUserRef.current = refreshed;
-      setAuthUser(toCloudAuthUser(refreshed));
-      const verified = isUserVerifiedForCloud(refreshed);
-      if (verified) {
-        await initializeCloudForVerifiedUser(refreshed);
-      }
-      return { verified };
-    } catch (err: any) {
-      return {
-        verified: false,
-        error: formatFirebaseAuthError(err, "Could not verify status right now."),
-      };
     }
   };
 
@@ -2017,9 +1879,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const deleteCloudAccountAndData = async (
-    passwordForReauth?: string
-  ): Promise<{ success: boolean; requiresPasswordReauth?: boolean; error?: string }> => {
+  const deleteCloudAccountAndData = async (): Promise<{
+    success: boolean;
+    error?: string;
+  }> => {
     const currentUser = auth.currentUser || firebaseUserRef.current;
     if (!currentUser) {
       return { success: false, error: "No signed-in account found." };
@@ -2030,41 +1893,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCloudSyncStatus("syncing");
       setCloudSyncError(null);
 
-      // Reauthenticate up front if password was supplied
-      const providerId = currentUser.providerData?.[0]?.providerId || "";
-      if (passwordForReauth && providerId === "password" && currentUser.email) {
-        const cred = EmailAuthProvider.credential(currentUser.email, passwordForReauth);
-        await reauthenticateWithCredential(currentUser, cred);
-      }
-
       // Check native OAuth recency before wiping Firestore docs so deletion never leaves partial state
       const lastSignInMs = currentUser.metadata?.lastSignInTime
         ? new Date(currentUser.metadata.lastSignInTime).getTime()
         : 0;
       const isStaleSession = !lastSignInMs || Date.now() - lastSignInMs > 4 * 60 * 1000;
-      if (Capacitor.isNativePlatform() && isStaleSession && providerId !== "password") {
-        if (providerId === "google.com") {
-          const nativeRes = await NativeGoogleAuth.signIn({
-            webClientId: firebaseConfig.oAuthClientId,
-          });
-          if (!nativeRes?.idToken) {
-            setCloudSyncStatus("synced");
-            return {
-              success: false,
-              error: "Google re-verification was cancelled. Account was not deleted.",
-            };
-          }
-          await reauthenticateWithCredential(
-            currentUser,
-            GoogleAuthProvider.credential(nativeRes.idToken)
-          );
-        } else {
+      if (Capacitor.isNativePlatform() && isStaleSession) {
+        const nativeRes = await NativeGoogleAuth.signIn({
+          webClientId: firebaseConfig.oAuthClientId,
+        });
+        if (!nativeRes?.idToken) {
           setCloudSyncStatus("synced");
           return {
             success: false,
-            error: "For security, please Sign Out and Sign In again right now before deleting your account.",
+            error: "Google re-verification was cancelled. Account was not deleted.",
           };
         }
+        await reauthenticateWithCredential(
+          currentUser,
+          GoogleAuthProvider.credential(nativeRes.idToken)
+        );
       }
 
       // 1. Delete all user documents in Firestore first (while auth token is still valid)
@@ -2072,27 +1920,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await deleteAllUserCloudData(uid);
       }
 
-      // 2. Delete Firebase Authentication account (reauthenticating with the user's provider if required)
+      // 2. Delete Firebase Authentication account (reauthenticating with Google if required)
       try {
         await deleteUser(currentUser);
       } catch (authErr: any) {
         if (authErr?.code === "auth/requires-recent-login") {
-          if (providerId === "password" && currentUser.email) {
-            if (!passwordForReauth) {
-              setCloudSyncStatus("synced");
-              return {
-                success: false,
-                requiresPasswordReauth: true,
-                error: "Please enter your current password to confirm permanent account deletion.",
-              };
-            }
-            const cred = EmailAuthProvider.credential(currentUser.email, passwordForReauth);
-            const credResult = await reauthenticateWithCredential(currentUser, cred);
-            if (isUserVerifiedForCloud(credResult.user)) {
-              await deleteAllUserCloudData(credResult.user.uid);
-            }
-            await deleteUser(credResult.user);
-          } else if (Capacitor.isNativePlatform() && providerId === "google.com") {
+          if (Capacitor.isNativePlatform()) {
             const nativeRes = await NativeGoogleAuth.signIn({
               webClientId: firebaseConfig.oAuthClientId,
             });
@@ -2100,20 +1933,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               currentUser,
               GoogleAuthProvider.credential(nativeRes.idToken)
             );
-            await deleteAllUserCloudData(credResult.user.uid);
-            await deleteUser(credResult.user);
-          } else if (Capacitor.isNativePlatform()) {
-            setCloudSyncStatus("synced");
-            return {
-              success: false,
-              error: "For security, please Sign Out and Sign In again right now before deleting your account.",
-            };
-          } else if (providerId === "github.com") {
-            const credResult = await reauthenticateWithPopup(currentUser, githubProvider);
-            await deleteAllUserCloudData(credResult.user.uid);
-            await deleteUser(credResult.user);
-          } else if (providerId === "microsoft.com") {
-            const credResult = await reauthenticateWithPopup(currentUser, microsoftProvider);
             await deleteAllUserCloudData(credResult.user.uid);
             await deleteUser(credResult.user);
           } else {
@@ -5452,13 +5271,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lastCloudSyncAt,
         cloudSyncError,
         signInWithGoogle,
-        signInWithGithub,
-        signInWithMicrosoft,
-        signInWithEmailPassword,
-        signUpWithEmailPassword,
-        sendPasswordReset,
-        resendEmailVerification,
-        refreshAuthVerification,
         signOutGoogle,
         syncNowToCloud,
         restoreFromCloud,
