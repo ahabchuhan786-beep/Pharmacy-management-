@@ -47,18 +47,20 @@ import {
 } from "../data/defaultData";
 import { convertRupeesToWords } from "../utils/numberToWords";
 import { findMatchingProducts } from "../utils/fuzzyMatch";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
   AuthProvider,
   createUserWithEmailAndPassword,
   deleteUser,
   EmailAuthProvider,
   getRedirectResult,
+  GoogleAuthProvider,
   onAuthStateChanged,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -67,6 +69,7 @@ import {
   type User,
 } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
+import firebaseConfig from "../../firebase-applet-config.json";
 import {
   auth,
   db,
@@ -94,6 +97,18 @@ export interface CloudAuthUser {
   emailVerified: boolean;
   providerId: string;
 }
+
+interface NativeGoogleAuthPlugin {
+  signIn(options?: { webClientId?: string }): Promise<{
+    idToken: string;
+    email?: string;
+    displayName?: string;
+    photoUrl?: string;
+  }>;
+  signOut(options?: { webClientId?: string }): Promise<void>;
+}
+
+const NativeGoogleAuth = registerPlugin<NativeGoogleAuthPlugin>("NativeGoogleAuth");
 
 export type CloudSyncStatus = "idle" | "syncing" | "synced" | "offline" | "error";
 
@@ -1795,6 +1810,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const signInWithGoogle = async (): Promise<{ success: boolean; error?: string }> => {
+    if (Capacitor.isNativePlatform()) {
+      try {
+        setCloudSyncError(null);
+        const nativeRes = await NativeGoogleAuth.signIn({
+          webClientId: firebaseConfig.oAuthClientId,
+        });
+        if (!nativeRes?.idToken) {
+          throw new Error("Google Sign-In did not return a valid ID token.");
+        }
+        const credential = GoogleAuthProvider.credential(nativeRes.idToken);
+        await signInWithCredential(auth, credential);
+        return { success: true };
+      } catch (err: any) {
+        const nativeCode = err?.code || "";
+        let message = formatFirebaseAuthError(err, "Google Sign-In failed.");
+        if (nativeCode === "SIGN_IN_CANCELLED") {
+          message = "Google Sign-In was cancelled.";
+        } else if (nativeCode === "DEVELOPER_ERROR") {
+          message =
+            "Google Sign-In requires this APK's SHA-1 fingerprint registered in Firebase Console > Project Settings > Android App (Com.pharmaflow.app).";
+        }
+        setCloudSyncError(message);
+        return { success: false, error: message };
+      }
+    }
     return signInWithOAuthProvider(googleProvider, "Google Sign-In failed.");
   };
 
@@ -1922,6 +1962,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     dirtyDatasetsRef.current.clear();
 
+    if (Capacitor.isNativePlatform()) {
+      await NativeGoogleAuth.signOut({
+        webClientId: firebaseConfig.oAuthClientId,
+      }).catch(() => {});
+    }
+
     await signOut(auth);
     firebaseUserRef.current = null;
     setAuthUser(null);
@@ -1997,11 +2043,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : 0;
       const isStaleSession = !lastSignInMs || Date.now() - lastSignInMs > 4 * 60 * 1000;
       if (Capacitor.isNativePlatform() && isStaleSession && providerId !== "password") {
-        setCloudSyncStatus("synced");
-        return {
-          success: false,
-          error: "For security, please Sign Out and Sign In again right now before deleting your account.",
-        };
+        if (providerId === "google.com") {
+          const nativeRes = await NativeGoogleAuth.signIn({
+            webClientId: firebaseConfig.oAuthClientId,
+          });
+          if (!nativeRes?.idToken) {
+            setCloudSyncStatus("synced");
+            return {
+              success: false,
+              error: "Google re-verification was cancelled. Account was not deleted.",
+            };
+          }
+          await reauthenticateWithCredential(
+            currentUser,
+            GoogleAuthProvider.credential(nativeRes.idToken)
+          );
+        } else {
+          setCloudSyncStatus("synced");
+          return {
+            success: false,
+            error: "For security, please Sign Out and Sign In again right now before deleting your account.",
+          };
+        }
       }
 
       // 1. Delete all user documents in Firestore first (while auth token is still valid)
@@ -2028,6 +2091,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (isUserVerifiedForCloud(credResult.user)) {
               await deleteAllUserCloudData(credResult.user.uid);
             }
+            await deleteUser(credResult.user);
+          } else if (Capacitor.isNativePlatform() && providerId === "google.com") {
+            const nativeRes = await NativeGoogleAuth.signIn({
+              webClientId: firebaseConfig.oAuthClientId,
+            });
+            const credResult = await reauthenticateWithCredential(
+              currentUser,
+              GoogleAuthProvider.credential(nativeRes.idToken)
+            );
+            await deleteAllUserCloudData(credResult.user.uid);
             await deleteUser(credResult.user);
           } else if (Capacitor.isNativePlatform()) {
             setCloudSyncStatus("synced");

@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.pharmaflow.app',
+  appId: 'Com.pharmaflow.app',
   appName: 'Pharmaflow',
   webDir: 'dist',
   server: {

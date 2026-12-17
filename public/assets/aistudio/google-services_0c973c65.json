@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "1000806690099",
+    "project_id": "celestial-icon-0xctm",
+    "storage_bucket": "celestial-icon-0xctm.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1000806690099:android:f98a9af14eec1e4b966246",
+        "android_client_info": {
+          "package_name": "Com.pharmaflow.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1000806690099-91lnggacn32g0mh8u7vrtm04lt6p1gnq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDNpxA2HlsZVeO40omuN3sspyNgNncvdQ0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1000806690099-91lnggacn32g0mh8u7vrtm04lt6p1gnq.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

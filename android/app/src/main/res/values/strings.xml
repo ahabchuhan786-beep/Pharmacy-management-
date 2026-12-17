@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">Pharmaflow</string>
     <string name="title_activity_main">Pharmaflow</string>
-    <string name="package_name">com.pharmaflow.app</string>
+    <string name="package_name">Com.pharmaflow.app</string>
     <string name="custom_url_scheme">com.pharmaflow.app</string>
 </resources>

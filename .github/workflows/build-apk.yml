@@ -67,9 +67,22 @@ jobs:
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             echo "Decoding GOOGLE_SERVICES_JSON_BASE64 into android/app/google-services.json..."
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
-          else
-            echo "Info: GOOGLE_SERVICES_JSON_BASE64 secret not set; Capacitor app uses firebase-applet-config.json Web SDK."
           fi
+
+          if [ ! -f android/app/google-services.json ]; then
+            echo "Error: android/app/google-services.json is missing." >&2
+            exit 1
+          fi
+
+          node -e '
+            const gs = JSON.parse(require("fs").readFileSync("android/app/google-services.json", "utf8"));
+            const pkg = gs.client?.[0]?.client_info?.android_client_info?.package_name;
+            if (pkg !== "Com.pharmaflow.app") {
+              console.error("Invalid google-services.json package_name:", pkg);
+              process.exit(1);
+            }
+            console.log("Verified google-services.json for Android package:", pkg);
+          '
 
       - name: Install Dependencies
         run: npm install --legacy-peer-deps
@@ -85,11 +98,11 @@ jobs:
 
       - name: Verify Android Package Name & Gradle Configuration
         run: |
-          grep -q 'applicationId "com.pharmaflow.app"' android/app/build.gradle || {
-            echo "Error: Android applicationId is not com.pharmaflow.app" >&2
+          grep -q 'applicationId "Com.pharmaflow.app"' android/app/build.gradle || {
+            echo "Error: Android applicationId is not Com.pharmaflow.app" >&2
             exit 1
           }
-          echo "Verified Android applicationId: com.pharmaflow.app"
+          echo "Verified Android applicationId: Com.pharmaflow.app"
 
       - name: Build Android Release & Debug APKs
         working-directory: android
@@ -144,6 +157,8 @@ jobs:
             "$ALIGNED_APK"
 
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$SIGNED_APK"
+          echo "=== Release APK Certificate Fingerprints (add SHA-1/SHA-256 in Firebase Console for Com.pharmaflow.app) ==="
+          "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$SIGNED_APK"
           rm -f "$ALIGNED_APK" release-key.jks
 
           cp android/app/build/outputs/apk/debug/app-debug.apk "release-apks/PharmaFlow-v1.0.${{ github.run_number }}-debug.apk"
@@ -167,5 +182,5 @@ jobs:
             "$SIGNED_APK" \
             "$DEBUG_APK" \
             --title "Pharmaflow Android APK ($TAG)" \
-            --notes "Automated Android APK build for Pharmaflow (package com.pharmaflow.app) with Firebase Authentication (Email/Password, Google, GitHub, Microsoft) and Firestore Cloud Backup. Download **PharmaFlow-$TAG.apk** to install on Android." \
+            --notes "Automated Android APK build for Pharmaflow (package Com.pharmaflow.app) with Native Google Sign-In, Firebase Authentication (Email/Password, Google, GitHub, Microsoft), and Firestore Cloud Backup. Download **PharmaFlow-$TAG.apk** to install on Android." \
             --latest
