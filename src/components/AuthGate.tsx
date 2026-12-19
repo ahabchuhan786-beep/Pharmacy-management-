@@ -6,6 +6,8 @@ import {
   ShieldCheck,
   Cloud,
   LogOut,
+  Copy,
+  Check,
 } from "lucide-react";
 
 export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -23,6 +25,12 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const [signingIn, setSigningIn] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [shaInfo, setShaInfo] = useState<{
+    packageName: string;
+    sha1?: string;
+    sha256?: string;
+  } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   if (!authReady) {
     return (
@@ -89,13 +97,31 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     customers.length > 0 ||
     currentProducts.length > 0;
 
+  const handleCopy = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
+    } catch {
+      // Clipboard unavailable in restricted WebView
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     setErrorMsg(null);
+    setShaInfo(null);
     setSigningIn(true);
     const res = await signInWithGoogle();
     setSigningIn(false);
     if (!res.success && res.error) {
       setErrorMsg(res.error);
+      if (res.sha1 || res.packageName) {
+        setShaInfo({
+          packageName: res.packageName || "Com.pharmaflow.app",
+          sha1: res.sha1,
+          sha256: res.sha256,
+        });
+      }
     }
   };
 
@@ -105,6 +131,9 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   );
   const needsAuthorizedDomain = Boolean(
     combinedError && combinedError.includes("Authorized domains")
+  );
+  const needsShaSetup = Boolean(
+    shaInfo || (combinedError && combinedError.includes("SHA-1"))
   );
 
   return (
@@ -141,12 +170,95 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
           {combinedError && (
             <div
               id="auth-error-banner"
-              className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-semibold space-y-2"
+              className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-semibold space-y-2.5"
             >
               <div className="flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{combinedError}</span>
+                <span className="break-words min-w-0">{combinedError}</span>
               </div>
+
+              {needsShaSetup && (
+                <div className="bg-white/90 border border-red-200 rounded-lg p-2.5 space-y-2 text-[11px] font-normal text-slate-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-600 font-semibold">Package:</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopy("pkg", shaInfo?.packageName || "Com.pharmaflow.app")
+                      }
+                      className="inline-flex items-center gap-1 font-mono font-bold text-slate-900 hover:text-blue-700 cursor-pointer"
+                    >
+                      <span>{shaInfo?.packageName || "Com.pharmaflow.app"}</span>
+                      {copiedKey === "pkg" ? (
+                        <Check className="w-3 h-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="w-3 h-3 text-slate-400" />
+                      )}
+                    </button>
+                  </div>
+
+                  {shaInfo?.sha1 && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-600 font-semibold">Installed APK SHA-1:</span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopy("sha1", shaInfo.sha1!)}
+                          className="inline-flex items-center gap-1 text-blue-700 font-bold hover:text-blue-900 cursor-pointer"
+                        >
+                          {copiedKey === "sha1" ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-600" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copy SHA-1</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <code className="block font-mono text-[10px] break-all bg-slate-100 px-2 py-1 rounded border border-slate-200 text-slate-900 select-all">
+                        {shaInfo.sha1}
+                      </code>
+                    </div>
+                  )}
+
+                  {shaInfo?.sha256 && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-600 font-semibold">SHA-256:</span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopy("sha256", shaInfo.sha256!)}
+                          className="inline-flex items-center gap-1 text-blue-700 font-bold hover:text-blue-900 cursor-pointer"
+                        >
+                          {copiedKey === "sha256" ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-600" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copy SHA-256</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <code className="block font-mono text-[10px] break-all bg-slate-100 px-2 py-1 rounded border border-slate-200 text-slate-900 select-all">
+                        {shaInfo.sha256}
+                      </code>
+                    </div>
+                  )}
+
+                  <p className="text-[10px] text-slate-600 leading-snug pt-0.5">
+                    Add this SHA-1 in Firebase Console &rarr; Project Settings &rarr; Your apps &rarr;{" "}
+                    <strong>{shaInfo?.packageName || "Com.pharmaflow.app"}</strong> &rarr; Add fingerprint, and ensure a Support Email is selected.
+                  </p>
+                </div>
+              )}
 
               {needsConsoleProviderEnable && (
                 <p className="text-[11px] font-normal text-red-800 bg-white/70 p-2 rounded-lg border border-red-200">

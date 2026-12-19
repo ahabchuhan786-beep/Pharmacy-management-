@@ -122,18 +122,25 @@ jobs:
           echo "Using build-tools: $BUILD_TOOLS_DIR"
 
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASS" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
-            echo "Using persistent release keystore from GitHub Secrets..."
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > release-key.jks
+            echo "Using persistent release keystore from GitHub Secrets (stable SHA-1 across all releases)..."
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > release-key.p12
+            KS_FILE="release-key.p12"
             STORE_PASS="$ANDROID_KEYSTORE_PASS"
             KEY_ALIAS="$ANDROID_KEY_ALIAS"
             KEY_PASS="${ANDROID_KEY_PASS:-$ANDROID_KEYSTORE_PASS}"
+            KS_TYPE_ARGS=""
+            if keytool -list -keystore "$KS_FILE" -storetype PKCS12 -storepass "$STORE_PASS" >/dev/null 2>&1; then
+              KS_TYPE_ARGS="--ks-type PKCS12"
+            fi
           else
-            echo "Generating ephemeral release keystore for signing..."
+            echo "WARNING: ANDROID_KEYSTORE_BASE64 secret not set; generating ephemeral release keystore..."
+            KS_FILE="release-key.jks"
             STORE_PASS="pharmaflow123"
             KEY_ALIAS="pharmaflow"
             KEY_PASS="pharmaflow123"
+            KS_TYPE_ARGS=""
             keytool -genkeypair -v \
-              -keystore release-key.jks \
+              -keystore "$KS_FILE" \
               -alias "$KEY_ALIAS" \
               -keyalg RSA \
               -keysize 2048 \
@@ -149,7 +156,8 @@ jobs:
 
           "$BUILD_TOOLS_DIR/zipalign" -p -f -v 4 "$UNSIGNED_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS_DIR/apksigner" sign \
-            --ks release-key.jks \
+            --ks "$KS_FILE" \
+            $KS_TYPE_ARGS \
             --ks-key-alias "$KEY_ALIAS" \
             --ks-pass "pass:$STORE_PASS" \
             --key-pass "pass:$KEY_PASS" \
@@ -157,11 +165,25 @@ jobs:
             "$ALIGNED_APK"
 
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$SIGNED_APK"
-          echo "=== Release APK Certificate Fingerprints (add SHA-1/SHA-256 in Firebase Console for Com.pharmaflow.app) ==="
-          "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$SIGNED_APK"
-          rm -f "$ALIGNED_APK" release-key.jks
 
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release-apks/PharmaFlow-v1.0.${{ github.run_number }}-debug.apk"
+          # Also re-sign the debug APK with the exact same persistent keystore so both APKs share the identical SHA-1
+          DEBUG_RAW="android/app/build/outputs/apk/debug/app-debug.apk"
+          DEBUG_ALIGNED="release-apks/app-debug-aligned.apk"
+          DEBUG_SIGNED="release-apks/PharmaFlow-v1.0.${{ github.run_number }}-debug.apk"
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$DEBUG_RAW" "$DEBUG_ALIGNED"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KS_FILE" \
+            $KS_TYPE_ARGS \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$STORE_PASS" \
+            --key-pass "pass:$KEY_PASS" \
+            --out "$DEBUG_SIGNED" \
+            "$DEBUG_ALIGNED"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$DEBUG_SIGNED"
+
+          echo "=== Permanent APK Certificate Fingerprints (Com.pharmaflow.app) ==="
+          "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$SIGNED_APK"
+          rm -f "$ALIGNED_APK" "$DEBUG_ALIGNED" release-key.p12 release-key.jks
           ls -lh release-apks/
 
       - name: Upload APK Build Artifacts
@@ -182,5 +204,5 @@ jobs:
             "$SIGNED_APK" \
             "$DEBUG_APK" \
             --title "Pharmaflow Android APK ($TAG)" \
-            --notes "Automated Android APK build for Pharmaflow (package Com.pharmaflow.app) with Native Google Sign-In and Firestore Cloud Backup. Download **PharmaFlow-$TAG.apk** to install on Android." \
+            --notes "Automated Android APK build for Pharmaflow (package \`Com.pharmaflow.app\`) signed with the **permanent release keystore** (stable SHA-1 across all releases). Native Google Sign-In and Firestore Cloud Backup included. Download **PharmaFlow-$TAG.apk** to install on Android." \
             --latest

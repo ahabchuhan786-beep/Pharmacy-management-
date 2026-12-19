@@ -97,6 +97,11 @@ interface NativeGoogleAuthPlugin {
     photoUrl?: string;
   }>;
   signOut(options?: { webClientId?: string }): Promise<void>;
+  getAppSignature(): Promise<{
+    packageName: string;
+    sha1: string;
+    sha256: string;
+  }>;
 }
 
 const NativeGoogleAuth = registerPlugin<NativeGoogleAuthPlugin>("NativeGoogleAuth");
@@ -325,7 +330,13 @@ interface AppContextType {
   cloudSyncStatus: CloudSyncStatus;
   lastCloudSyncAt: string | null;
   cloudSyncError: string | null;
-  signInWithGoogle: () => Promise<{ success: boolean; error?: string }>;
+  signInWithGoogle: () => Promise<{
+    success: boolean;
+    error?: string;
+    sha1?: string;
+    sha256?: string;
+    packageName?: string;
+  }>;
   signOutGoogle: () => Promise<void>;
   syncNowToCloud: () => Promise<{ success: boolean; error?: string }>;
   restoreFromCloud: () => Promise<{ success: boolean; error?: string }>;
@@ -1755,7 +1766,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => unsubscribe();
   }, [authReady, authUser?.uid, authUser?.emailVerified]);
 
-  const signInWithGoogle = async (): Promise<{ success: boolean; error?: string }> => {
+  const signInWithGoogle = async (): Promise<{
+    success: boolean;
+    error?: string;
+    sha1?: string;
+    sha256?: string;
+    packageName?: string;
+  }> => {
     if (Capacitor.isNativePlatform()) {
       try {
         setCloudSyncError(null);
@@ -1770,12 +1787,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: true };
       } catch (err: any) {
         const nativeCode = err?.code || "";
+        const sha1 = err?.data?.sha1 || err?.sha1 || "";
+        const sha256 = err?.data?.sha256 || err?.sha256 || "";
+        const packageName = err?.data?.packageName || err?.packageName || "Com.pharmaflow.app";
         let message = formatFirebaseAuthError(err, "Google Sign-In failed.");
         if (nativeCode === "SIGN_IN_CANCELLED") {
           message = "Google Sign-In was cancelled.";
-        } else if (nativeCode === "DEVELOPER_ERROR") {
+        } else if (nativeCode === "DEVELOPER_ERROR" || nativeCode === "MISSING_ID_TOKEN") {
           message =
-            "Google Sign-In requires this APK's SHA-1 fingerprint registered in Firebase Console > Project Settings > Android App (Com.pharmaflow.app).";
+            err?.message ||
+            `Google Sign-In requires this APK's SHA-1 fingerprint registered in Firebase Console > Project Settings > Android App (${packageName}).`;
+          setCloudSyncError(message);
+          return {
+            success: false,
+            error: message,
+            sha1: sha1 || undefined,
+            sha256: sha256 || undefined,
+            packageName,
+          };
         }
         setCloudSyncError(message);
         return { success: false, error: message };
