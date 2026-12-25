@@ -76,12 +76,23 @@ jobs:
 
           node -e '
             const gs = JSON.parse(require("fs").readFileSync("android/app/google-services.json", "utf8"));
-            const pkg = gs.client?.[0]?.client_info?.android_client_info?.package_name;
+            const client = gs.client?.[0];
+            const pkg = client?.client_info?.android_client_info?.package_name;
             if (pkg !== "Com.pharmaflow.app") {
               console.error("Invalid google-services.json package_name:", pkg);
               process.exit(1);
             }
             console.log("Verified google-services.json for Android package:", pkg);
+            if (pkg !== pkg.toLowerCase()) {
+              console.log("NOTICE: google-services.json package_name uses uppercase letters:", pkg, "(case-sensitive match required in Firebase Console)");
+            }
+            const oauthClients = Array.isArray(client?.oauth_client) ? client.oauth_client : [];
+            const androidClients = oauthClients.filter((c) => c && c.client_type === 1);
+            const webClients = oauthClients.filter((c) => c && c.client_type === 3);
+            console.log("OAuth clients in google-services.json -> web(type 3):", webClients.length, "android(type 1):", androidClients.length);
+            if (androidClients.length === 0) {
+              console.warn("WARNING: google-services.json has NO Android OAuth client (client_type: 1). Register the release APK SHA-1/SHA-256 in Firebase Console > Project Settings > Your apps > " + pkg + " and re-download google-services.json.");
+            }
           '
 
       - name: Install Dependencies
@@ -183,6 +194,13 @@ jobs:
 
           echo "=== Permanent APK Certificate Fingerprints (Com.pharmaflow.app) ==="
           "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$SIGNED_APK"
+          REL_SHA1=$("$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$SIGNED_APK" | grep -i "SHA-1 digest" | head -n 1 | awk '{print $NF}')
+          DBG_SHA1=$("$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$DEBUG_SIGNED" | grep -i "SHA-1 digest" | head -n 1 | awk '{print $NF}')
+          echo "Release SHA-1: $REL_SHA1 | Debug SHA-1: $DBG_SHA1"
+          if [ "$REL_SHA1" != "$DBG_SHA1" ]; then
+            echo "Error: Release and Debug APKs do not share the same signing certificate!" >&2
+            exit 1
+          fi
           rm -f "$ALIGNED_APK" "$DEBUG_ALIGNED" release-key.p12 release-key.jks
           ls -lh release-apks/
 
@@ -204,5 +222,5 @@ jobs:
             "$SIGNED_APK" \
             "$DEBUG_APK" \
             --title "Pharmaflow Android APK ($TAG)" \
-            --notes "Automated Android APK build for Pharmaflow (package \`Com.pharmaflow.app\`) signed with the **permanent release keystore** (stable SHA-1 across all releases). Native Google Sign-In and Firestore Cloud Backup included. Download **PharmaFlow-$TAG.apk** to install on Android." \
+            --notes "Automated Android APK build for Pharmaflow (package \`Com.pharmaflow.app\` matching \`google-services.json\`) signed with the permanent release keystore from GitHub Secrets. Includes improved Google Sign-In SHA-1 diagnostics and Play Services checks. Download **PharmaFlow-$TAG.apk** to install." \
             --latest

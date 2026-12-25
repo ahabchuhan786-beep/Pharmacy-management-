@@ -333,9 +333,16 @@ interface AppContextType {
   signInWithGoogle: () => Promise<{
     success: boolean;
     error?: string;
+    code?: string;
     sha1?: string;
     sha256?: string;
     packageName?: string;
+  }>;
+  getInstalledAppSignature: () => Promise<{
+    isNative: boolean;
+    packageName: string;
+    sha1: string;
+    sha256: string;
   }>;
   signOutGoogle: () => Promise<void>;
   syncNowToCloud: () => Promise<{ success: boolean; error?: string }>;
@@ -1599,31 +1606,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     switch (code) {
       case "auth/popup-closed-by-user":
       case "auth/cancelled-popup-request":
-        return "Sign-in window was closed before completing login.";
+      case "SIGN_IN_CANCELLED":
+        return "Google Sign-In was cancelled before completing login.";
       case "auth/popup-blocked":
-        return "Popup was blocked by your browser. Redirecting to sign-in page instead...";
+        return "Popup was blocked by your browser. Redirecting to Google Sign-In instead...";
       case "auth/operation-not-allowed":
-        return "This sign-in provider is not enabled yet in Firebase Console Authentication > Sign-in method.";
+        return "Google Sign-In provider is not enabled yet in Firebase Console > Authentication > Sign-in method.";
       case "auth/unauthorized-domain":
         return `Domain "${host}" is not authorized in Firebase Console > Authentication > Settings > Authorized domains.`;
       case "auth/invalid-credential":
-      case "auth/wrong-password":
-      case "auth/user-not-found":
-        return "No account found for this email/password, or password is incorrect. Create an account first before signing in.";
-      case "auth/email-already-in-use":
-        return "An account already exists with this email address. Please sign in instead.";
-      case "auth/weak-password":
-        return "Password should be at least 6 characters long.";
-      case "auth/invalid-email":
-        return "Please enter a valid email address.";
+        return "Google authentication credential was rejected or expired. Please try signing in again.";
       case "auth/user-disabled":
-        return "This account has been disabled. Please contact your administrator.";
+        return "This Google account has been disabled for this app. Please contact your administrator.";
       case "auth/network-request-failed":
+      case "NETWORK_ERROR":
         return "Network error. Please check your internet connection and try again.";
       case "auth/too-many-requests":
-        return "Too many attempts. Please wait a few moments before trying again.";
+        return "Too many sign-in attempts. Please wait a few moments before trying again.";
       case "auth/account-exists-with-different-credential":
-        return `An account already exists${conflictEmail} using another sign-in method (such as Google or Email). Sign in with that original method first.`;
+        return `An account already exists${conflictEmail} using another sign-in provider. Sign in with that original provider first.`;
+      case "PLAY_SERVICES_UNAVAILABLE":
+        return err?.message || "Google Play Services is unavailable or outdated on this device.";
+      case "MISSING_WEB_CLIENT_ID":
+        return err?.message || "Missing Google OAuth Web Client ID in google-services.json or Firebase config.";
       default:
         return err?.message || fallbackMsg;
     }
@@ -1766,9 +1771,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => unsubscribe();
   }, [authReady, authUser?.uid, authUser?.emailVerified]);
 
+  const getInstalledAppSignature = async (): Promise<{
+    isNative: boolean;
+    packageName: string;
+    sha1: string;
+    sha256: string;
+  }> => {
+    if (!Capacitor.isNativePlatform()) {
+      return {
+        isNative: false,
+        packageName: "Com.pharmaflow.app",
+        sha1: "",
+        sha256: "",
+      };
+    }
+    try {
+      const info = await NativeGoogleAuth.getAppSignature();
+      return {
+        isNative: true,
+        packageName: info?.packageName || "Com.pharmaflow.app",
+        sha1: info?.sha1 || "",
+        sha256: info?.sha256 || "",
+      };
+    } catch {
+      return {
+        isNative: true,
+        packageName: "Com.pharmaflow.app",
+        sha1: "",
+        sha256: "",
+      };
+    }
+  };
+
   const signInWithGoogle = async (): Promise<{
     success: boolean;
     error?: string;
+    code?: string;
     sha1?: string;
     sha256?: string;
     packageName?: string;
@@ -1793,21 +1831,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         let message = formatFirebaseAuthError(err, "Google Sign-In failed.");
         if (nativeCode === "SIGN_IN_CANCELLED") {
           message = "Google Sign-In was cancelled.";
-        } else if (nativeCode === "DEVELOPER_ERROR" || nativeCode === "MISSING_ID_TOKEN") {
+        } else if (
+          nativeCode === "DEVELOPER_ERROR" ||
+          nativeCode === "MISSING_ID_TOKEN" ||
+          nativeCode === "SIGN_IN_FAILED" ||
+          nativeCode === "MISSING_WEB_CLIENT_ID"
+        ) {
           message =
             err?.message ||
-            `Google Sign-In requires this APK's SHA-1 fingerprint registered in Firebase Console > Project Settings > Android App (${packageName}).`;
+            `Google Sign-In requires this APK's SHA-1 fingerprint registered in Firebase Console > Project Settings > Your apps > Android (${packageName}).`;
           setCloudSyncError(message);
           return {
             success: false,
             error: message,
+            code: nativeCode,
             sha1: sha1 || undefined,
             sha256: sha256 || undefined,
             packageName,
           };
         }
         setCloudSyncError(message);
-        return { success: false, error: message };
+        return {
+          success: false,
+          error: message,
+          code: nativeCode || undefined,
+          sha1: sha1 || undefined,
+          sha256: sha256 || undefined,
+          packageName: sha1 ? packageName : undefined,
+        };
       }
     }
 
@@ -5300,6 +5351,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lastCloudSyncAt,
         cloudSyncError,
         signInWithGoogle,
+        getInstalledAppSignature,
         signOutGoogle,
         syncNowToCloud,
         restoreFromCloud,

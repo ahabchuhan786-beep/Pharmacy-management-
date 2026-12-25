@@ -19,6 +19,8 @@ import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
 import com.google.android.gms.auth.api.signin.GoogleSignInClient;
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
 import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes;
+import com.google.android.gms.common.ConnectionResult;
+import com.google.android.gms.common.GoogleApiAvailability;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.CommonStatusCodes;
 import com.google.android.gms.tasks.Task;
@@ -79,13 +81,17 @@ public class NativeGoogleAuthPlugin extends Plugin {
         return "";
     }
 
-    @PluginMethod
-    public void getAppSignature(PluginCall call) {
+    private JSObject buildSignaturePayload() {
         JSObject result = new JSObject();
         result.put("packageName", getContext().getPackageName());
         result.put("sha1", getSigningFingerprint("SHA-1"));
         result.put("sha256", getSigningFingerprint("SHA-256"));
-        call.resolve(result);
+        return result;
+    }
+
+    @PluginMethod
+    public void getAppSignature(PluginCall call) {
+        call.resolve(buildSignaturePayload());
     }
 
     private GoogleSignInClient buildGoogleSignInClient(String webClientId) {
@@ -100,11 +106,28 @@ public class NativeGoogleAuthPlugin extends Plugin {
 
     @PluginMethod
     public void signIn(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Android Activity is unavailable. Please reopen the app and try again.", "ACTIVITY_UNAVAILABLE");
+            return;
+        }
+
+        GoogleApiAvailability apiAvailability = GoogleApiAvailability.getInstance();
+        int status = apiAvailability.isGooglePlayServicesAvailable(activity);
+        if (status != ConnectionResult.SUCCESS) {
+            call.reject(
+                "Google Play Services is unavailable or outdated on this device (status " + status + "). Please update Google Play Services and try again.",
+                "PLAY_SERVICES_UNAVAILABLE"
+            );
+            return;
+        }
+
         String webClientId = resolveWebClientId(call);
         if (webClientId.isEmpty()) {
             call.reject(
                 "Missing Google OAuth Web Client ID in google-services.json or Firebase config.",
-                "MISSING_WEB_CLIENT_ID"
+                "MISSING_WEB_CLIENT_ID",
+                buildSignaturePayload()
             );
             return;
         }
@@ -114,7 +137,7 @@ public class NativeGoogleAuthPlugin extends Plugin {
         client
             .signOut()
             .addOnCompleteListener(
-                getActivity(),
+                activity,
                 task -> {
                     Intent signInIntent = client.getSignInIntent();
                     startActivityForResult(call, signInIntent, "handleGoogleSignInResult");
@@ -139,14 +162,12 @@ public class NativeGoogleAuthPlugin extends Plugin {
             GoogleSignInAccount account = task.getResult(ApiException.class);
             String idToken = account != null ? account.getIdToken() : null;
             if (idToken == null || idToken.isEmpty()) {
-                String pkg = getContext().getPackageName();
-                String sha1 = getSigningFingerprint("SHA-1");
-                JSObject errData = new JSObject();
-                errData.put("packageName", pkg);
-                errData.put("sha1", sha1);
-                String msg = "Google Sign-In did not return an ID token. Add SHA-1 "
-                    + (sha1.isEmpty() ? "(check release log)" : sha1)
-                    + " to Firebase Console > Android App (" + pkg + ").";
+                JSObject errData = buildSignaturePayload();
+                String pkg = errData.getString("packageName", getContext().getPackageName());
+                String sha1 = errData.getString("sha1", "");
+                String msg = "Google Sign-In did not return an ID token. Register SHA-1 "
+                    + (sha1.isEmpty() ? "(see APK signing diagnostics)" : sha1)
+                    + " in Firebase Console > Project Settings > Your apps > Android (" + pkg + ").";
                 call.reject(msg, "MISSING_ID_TOKEN", errData);
                 return;
             }
@@ -162,28 +183,28 @@ public class NativeGoogleAuthPlugin extends Plugin {
             if (code == GoogleSignInStatusCodes.SIGN_IN_CANCELLED || code == CommonStatusCodes.CANCELED) {
                 call.reject("Google Sign-In was cancelled.", "SIGN_IN_CANCELLED", e);
             } else if (code == CommonStatusCodes.DEVELOPER_ERROR) {
-                String pkg = getContext().getPackageName();
-                String sha1 = getSigningFingerprint("SHA-1");
-                String sha256 = getSigningFingerprint("SHA-256");
-                JSObject errData = new JSObject();
-                errData.put("packageName", pkg);
-                errData.put("sha1", sha1);
-                errData.put("sha256", sha256);
-                String msg = "Google Sign-In requires this APK's SHA-1 fingerprint in Firebase Console > Project Settings > Android App ("
+                JSObject errData = buildSignaturePayload();
+                String pkg = errData.getString("packageName", getContext().getPackageName());
+                String sha1 = errData.getString("sha1", "");
+                String msg = "Google Sign-In requires this APK's SHA-1 fingerprint registered in Firebase Console > Project Settings > Your apps > Android ("
                     + pkg
                     + ")."
-                    + (sha1.isEmpty() ? "" : " SHA-1: " + sha1);
+                    + (sha1.isEmpty() ? "" : " Installed APK SHA-1: " + sha1);
                 call.reject(msg, "DEVELOPER_ERROR", e, errData);
             } else if (code == CommonStatusCodes.NETWORK_ERROR) {
-                call.reject("Network error during Google Sign-In. Please check your internet connection.", "NETWORK_ERROR", e);
+                call.reject("Network error during Google Sign-In. Please check your internet connection and try again.", "NETWORK_ERROR", e);
+            } else if (code == GoogleSignInStatusCodes.SIGN_IN_CURRENTLY_IN_PROGRESS) {
+                call.reject("Google Sign-In is already in progress. Please wait a moment and try again.", "SIGN_IN_IN_PROGRESS", e);
             } else if (code == GoogleSignInStatusCodes.SIGN_IN_FAILED) {
+                JSObject errData = buildSignaturePayload();
                 call.reject(
-                    "Google Sign-In failed (code " + code + "). Ensure Google Play Services is updated and SHA-1 is configured in Firebase Console.",
+                    "Google Sign-In failed (code " + code + "). Confirm Google Play Services is updated and that the SHA-1 below is registered in Firebase Console.",
                     "SIGN_IN_FAILED",
-                    e
+                    e,
+                    errData
                 );
             } else {
-                call.reject("Google Sign-In failed (code " + code + "): " + e.getMessage(), "STATUS_" + code, e);
+                call.reject("Google Sign-In failed (code " + code + "): " + e.getMessage(), "STATUS_" + code, e, buildSignaturePayload());
             }
         }
     }
