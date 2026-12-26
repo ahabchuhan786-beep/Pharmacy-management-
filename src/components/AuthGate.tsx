@@ -3,7 +3,6 @@ import { useApp } from "../context/AppContext";
 import {
   AlertTriangle,
   RefreshCw,
-  ShieldCheck,
   Cloud,
   LogOut,
 } from "lucide-react";
@@ -12,10 +11,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const {
     authUser,
     authReady,
-    orders,
-    purchases,
-    customers,
-    currentProducts,
     cloudSyncError,
     signInWithGoogle,
     signOutGoogle,
@@ -83,12 +78,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     );
   }
 
-  const hasLocalData =
-    orders.length > 0 ||
-    purchases.length > 0 ||
-    customers.length > 0 ||
-    currentProducts.length > 0;
-
   const handleGoogleSignIn = async () => {
     setErrorMsg(null);
     setSigningIn(true);
@@ -127,17 +116,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
 
         <div className="p-5 sm:p-6 space-y-4">
-          {/* Existing local records safety banner */}
-          {hasLocalData && (
-            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-800 flex items-start gap-2 leading-relaxed">
-              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              <span>
-                Your local data ({orders.length} invoices, {currentProducts.length} catalog items,{" "}
-                {customers.length} customers) is safely saved and will link to your Google account without being deleted.
-              </span>
-            </div>
-          )}
-
           {combinedError && (
             <div
               id="auth-error-banner"
