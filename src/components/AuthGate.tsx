@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { useApp } from "../context/AppContext";
 import {
   AlertTriangle,
@@ -6,11 +6,6 @@ import {
   ShieldCheck,
   Cloud,
   LogOut,
-  Copy,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  KeyRound,
 } from "lucide-react";
 
 export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -23,38 +18,11 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     currentProducts,
     cloudSyncError,
     signInWithGoogle,
-    getInstalledAppSignature,
     signOutGoogle,
   } = useApp();
 
   const [signingIn, setSigningIn] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [showDiagnostics, setShowDiagnostics] = useState(false);
-  const [shaInfo, setShaInfo] = useState<{
-    isNative: boolean;
-    packageName: string;
-    sha1?: string;
-    sha256?: string;
-  } | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void getInstalledAppSignature().then((info) => {
-      if (!active) return;
-      if (info.isNative || info.sha1 || info.sha256) {
-        setShaInfo({
-          isNative: info.isNative,
-          packageName: info.packageName,
-          sha1: info.sha1 || undefined,
-          sha256: info.sha256 || undefined,
-        });
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [authReady]);
 
   if (!authReady) {
     return (
@@ -121,16 +89,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     customers.length > 0 ||
     currentProducts.length > 0;
 
-  const handleCopy = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
-    } catch {
-      // Clipboard unavailable in restricted WebView
-    }
-  };
-
   const handleGoogleSignIn = async () => {
     setErrorMsg(null);
     setSigningIn(true);
@@ -138,22 +96,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setSigningIn(false);
     if (!res.success && res.error) {
       setErrorMsg(res.error);
-      if (res.sha1 || res.sha256 || res.packageName) {
-        setShaInfo((prev) => ({
-          isNative: prev?.isNative ?? true,
-          packageName: res.packageName || prev?.packageName || "Com.pharmaflow.app",
-          sha1: res.sha1 || prev?.sha1,
-          sha256: res.sha256 || prev?.sha256,
-        }));
-      }
-      if (
-        res.code === "DEVELOPER_ERROR" ||
-        res.code === "MISSING_ID_TOKEN" ||
-        res.code === "SIGN_IN_FAILED" ||
-        res.error.includes("SHA-1")
-      ) {
-        setShowDiagnostics(true);
-      }
     }
   };
 
@@ -164,10 +106,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const needsAuthorizedDomain = Boolean(
     combinedError && combinedError.includes("Authorized domains")
   );
-  const hasCaseCapitalC = Boolean(
-    shaInfo?.packageName && shaInfo.packageName !== shaInfo.packageName.toLowerCase()
-  );
-  const displayPackage = shaInfo?.packageName || "Com.pharmaflow.app";
 
   return (
     <div
@@ -258,132 +196,6 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <span>{signingIn ? "Connecting to Google..." : "Continue with Google"}</span>
             </button>
           </div>
-
-          {/* Native APK SHA-1 Diagnostic Panel (only displays real runtime certificate info) */}
-          {shaInfo?.isNative && (
-            <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50">
-              <button
-                type="button"
-                id="btn-toggle-sha-diagnostics"
-                onClick={() => setShowDiagnostics((prev) => !prev)}
-                className="w-full px-3.5 py-2.5 flex items-center justify-between text-left text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2">
-                  <KeyRound className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  <span>APK Signing Certificate &amp; SHA-1 Setup</span>
-                </span>
-                {showDiagnostics ? (
-                  <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
-                )}
-              </button>
-
-              {showDiagnostics && (
-                <div
-                  id="sha-diagnostics-panel"
-                  className="px-3.5 pb-3.5 pt-2 border-t border-slate-200 bg-white space-y-2.5 text-[11px] text-slate-700"
-                >
-                  <div className="p-2 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 leading-snug">
-                    <strong>Manual registration required:</strong> This app cannot register SHA-1 automatically. You must add this APK&apos;s signing certificate in Firebase Console before Google Sign-In can succeed.
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-600 font-semibold">Installed Package Name:</span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy("pkg", displayPackage)}
-                      className="inline-flex items-center gap-1 font-mono font-bold text-slate-900 hover:text-blue-700 cursor-pointer"
-                    >
-                      <span>{displayPackage}</span>
-                      {copiedKey === "pkg" ? (
-                        <Check className="w-3 h-3 text-emerald-600" />
-                      ) : (
-                        <Copy className="w-3 h-3 text-slate-400" />
-                      )}
-                    </button>
-                  </div>
-
-                  {hasCaseCapitalC && (
-                    <p className="text-[10px] text-amber-800 bg-amber-50/70 border border-amber-200 rounded-md px-2 py-1.5 leading-snug">
-                      Case-sensitive notice: Your uploaded <code className="font-mono">google-services.json</code> uses capital <strong>C</strong> (<code className="font-mono font-bold">{displayPackage}</code>). Register the fingerprints on the exact matching app name in Firebase Console.
-                    </p>
-                  )}
-
-                  {shaInfo.sha1 && (
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-600 font-semibold">Installed APK SHA-1:</span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopy("sha1", shaInfo.sha1!)}
-                          className="inline-flex items-center gap-1 text-blue-700 font-bold hover:text-blue-900 cursor-pointer"
-                        >
-                          {copiedKey === "sha1" ? (
-                            <>
-                              <Check className="w-3 h-3 text-emerald-600" />
-                              <span>Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>Copy SHA-1</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                      <code className="block font-mono text-[10px] break-all bg-slate-100 px-2 py-1.5 rounded border border-slate-200 text-slate-900 select-all">
-                        {shaInfo.sha1}
-                      </code>
-                    </div>
-                  )}
-
-                  {shaInfo.sha256 && (
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-600 font-semibold">Installed APK SHA-256:</span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopy("sha256", shaInfo.sha256!)}
-                          className="inline-flex items-center gap-1 text-blue-700 font-bold hover:text-blue-900 cursor-pointer"
-                        >
-                          {copiedKey === "sha256" ? (
-                            <>
-                              <Check className="w-3 h-3 text-emerald-600" />
-                              <span>Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>Copy SHA-256</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                      <code className="block font-mono text-[10px] break-all bg-slate-100 px-2 py-1.5 rounded border border-slate-200 text-slate-900 select-all">
-                        {shaInfo.sha256}
-                      </code>
-                    </div>
-                  )}
-
-                  <ol className="list-decimal pl-4 space-y-1 text-[10px] text-slate-600 leading-snug pt-1">
-                    <li>
-                      Open <strong>Firebase Console &rarr; Project Settings &rarr; Your apps</strong> and select <strong>{displayPackage}</strong>.
-                    </li>
-                    <li>
-                      Click <strong>Add fingerprint</strong> and paste both <strong>SHA-1</strong> and <strong>SHA-256</strong> above.
-                    </li>
-                    <li>
-                      Under <strong>Project Settings &rarr; General</strong>, select a <strong>Support email</strong>, and confirm <strong>Google</strong> is enabled under <strong>Authentication &rarr; Sign-in method</strong>.
-                    </li>
-                    <li>
-                      Wait 2&ndash;5 minutes, then tap <strong>Continue with Google</strong> again (download an updated <code className="font-mono">google-services.json</code> if rebuilding).
-                    </li>
-                  </ol>
-                </div>
-              )}
-            </div>
-          )}
 
           {/* Footer info */}
           <div className="pt-2 border-t border-slate-100 flex items-center justify-center gap-2 text-[11px] text-slate-500">
